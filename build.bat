@@ -51,6 +51,7 @@ if /i "%~1"=="lite" (
   --collect-submodules cv2 ^
   --collect-all mediapipe ^
   --add-data "style.qss;." ^
+  --add-data "kgz_camera.html;." ^
   --add-data "face_landmarker.task;." ^
   --add-data "selfie_segmenter.tflite;." ^
   "%SCRIPT%" || goto :failed

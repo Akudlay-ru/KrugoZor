@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8">
+<title>КругоЗор | @TITLE@</title>
+<style>
+body{background:#121820;color:#eef6ff;font:17px system-ui;max-width:760px;margin:5vh auto;padding:0 20px}
+video{background:#050a11;width:100%;max-height:58vh;border-radius:16px}
+button,select{font:inherit;border:0;border-radius:9px;padding:10px;margin:5px 0}
+select{max-width:100%}button{background:#99e5d2;cursor:pointer}button:disabled{opacity:.5}
+#status{color:#99e5d2}small{color:#bccbda}
+</style>
+<h1>КругоЗор · @TITLE@</h1>
+<video muted autoplay playsinline></video>
+<p id="status" role="status">Выберите камеру и нажмите "Включить".</p>
+<label>Камера <select><option value="">По умолчанию</option></select></label>
+<button id="start">Включить</button> <button id="stop" disabled>Остановить</button>
+<p><small>Без микрофона. Кадры передаются только в КругоЗор на этом ПК. Оставьте вкладку открытой. Для смены камеры остановите передачу.</small></p>
+<script>
+const key=location.hash.slice(1), video=document.querySelector('video'), box=document.querySelector('select');
+const start=document.querySelector('#start'), stop=document.querySelector('#stop'), statusLine=document.querySelector('#status');
+const canvas=document.createElement('canvas'), ctx=canvas.getContext('2d');
+let generation=0, stream, controller;
+async function devices(selected) {
+  const cameras=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==='videoinput' && d.deviceId);
+  box.replaceChildren(new Option('По умолчанию',''));
+  cameras.forEach((d,i)=>box.add(new Option(d.label || 'Камера '+(i+1),d.deviceId)));
+  box.value=cameras.some(d=>d.deviceId===selected)?selected:'';
+}
+function finish(message) {
+  ++generation;
+  controller?.abort();
+  stream?.getTracks().forEach(t=>t.stop());
+  video.srcObject=stream=null;
+  stop.disabled=true;
+  start.disabled=box.disabled=false;
+  statusLine.textContent=message;
+}
+stop.onclick=()=>finish('Передача остановлена.');
+window.onpagehide=stop.onclick;
+start.onclick=async()=>{
+  const id=++generation, device=box.value;
+  start.disabled=box.disabled=true;
+  stop.disabled=false;
+  statusLine.textContent='Разрешите доступ к камере в браузере.';
+  try {
+    const source=await navigator.mediaDevices.getUserMedia({audio:false,video:{
+      ...(device?{deviceId:{exact:device}}:{}),width:{ideal:@WIDTH@},height:{ideal:@HEIGHT@},frameRate:{ideal:@FPS@}}});
+    if(id!==generation){source.getTracks().forEach(t=>t.stop());return;}
+    stream=source;
+    controller=new AbortController();
+    const track=stream.getVideoTracks()[0];
+    track.onended=()=>{if(id===generation)finish('Камера отключена.');};
+    video.srcObject=stream;
+    await video.play();
+    if(id!==generation)return;
+    devices(track.getSettings().deviceId).catch(()=>{});
+    let last=-1, count=0, lastAt=performance.now();
+    while(id===generation) {
+      if(video.readyState<2 || video.currentTime===last) {
+        if(performance.now()-lastAt>5000)throw Error('Камера перестала выдавать кадры.');
+        await new Promise(resolve=>setTimeout(resolve,20));
+        continue;
+      }
+      last=video.currentTime;
+      lastAt=performance.now();
+      const w=video.videoWidth,h=video.videoHeight,scale=Math.min(1,1920/Math.max(w,h),Math.sqrt(2073600/(w*h)));
+      const width=Math.floor(w*scale),height=Math.floor(h*scale);
+      if(canvas.width!==width || canvas.height!==height){canvas.width=width;canvas.height=height;}
+      ctx.drawImage(video,0,0,width,height);
+      const body=await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',.88));
+      if(id!==generation)return;
+      const result=await fetch('/frame',{method:'POST',headers:{'X-Camera':key},body,signal:controller.signal});
+      if(!result.ok)throw Error('КругоЗор не принял кадр.');
+      if(id===generation)statusLine.textContent='Передача · '+width+'×'+height+' · кадров '+(++count);
+    }
+  } catch(e) {
+    if(id===generation)devices(device).catch(()=>{});
+    if(id===generation)finish(e.name==='NotAllowedError'?'Нет разрешения на камеру. Проверьте настройки браузера.':
+      'Передача прервана. Проверьте камеру и окно КругоЗора. '+e.message);
+  }
+};
+if(!key){start.disabled=true;statusLine.textContent='Откройте вкладку из КругоЗора.';}
+else devices('').catch(()=>{});
+</script></html>

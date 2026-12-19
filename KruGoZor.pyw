@@ -1,132 +1,6 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""
-КругоЗор — минималистичная «пузырь-камера» поверх всех окон
-+ независимая виртуальная камера
-
-v15-menu-mix — чистое контекстное меню и возврат +/- к размеру окна:
-  • Горячие клавиши +/=/- снова управляют размером главного окна, а не параметром dynamic circle/head.
-  • Контекстное меню собрано заново: возвращены старые рабочие пункты окна, хромакея и виртуальной камеры, но убраны громоздкие ползунки динамического кропа.
-  • Настройки остаются во вкладках «Свойства…», а контекстное меню используется для быстрых действий.
-
-v14-full-worker — полный стабилизационный контур с выносом захвата камеры из GUI-потока:
-  • Захват кадров перенесён в отдельный Python-worker thread; GUI больше не блокируется на cap.read().
-  • Основной QTimer оставлен как рендер/пайплайн КругоЗора: это сохраняет текущую архитектуру окна, vcam, хромакея, PTZ и динамического кропа.
-  • PTZ-команды защищены общим lock с worker-захватом, чтобы cap.read() и cap.set()/get() не дрались за один DirectShow handle.
-  • Переключение/выключение камеры теперь останавливает worker и освобождает VideoCapture идемпотентно.
-
-v13-stabilized — стабилизационная правка без изменения видеоконтура:
-  • Убран зашитый локальный путь разработчика из vcam_bg_path.
-  • Исправлены утечки VideoCapture при поиске/проверке камер.
-  • Добавлена санитарная проверка config.json после загрузки.
-  • Сохранение config.json стало отложенным и атомарным.
-  • Logger переинициализируется без дублирования handlers.
-  • CLI-параметры проверяются по диапазонам.
-
-v12-ptz-properties-fix — предыдущая рабочая правка:
-  • Настройки переведены на вкладки: Хромакей/Виньетка, Кроп, Виртуальная камера, PTZ.
-  • Динамический кроп теперь используется и в предпросмотре виньетки окна.
-  • PTZ-контур усилен: накопительные абсолютные команды, физические тест-кнопки и более заметные шаги Pan/Tilt.
-  • В PTZ-вкладку добавлены ползунки физического положения Pan/Tilt/Zoom с абсолютной отправкой команд.
-  • Исправлен вылет при открытии окна свойств/настроек из-за неверного имени метода PTZ-подписей.
-  • Динамический кроп ускорен: ROI-поиск вокруг предыдущего лица + без sleep_until_next_frame в QTimer.
-  • Режим Телемост использует текущий динамический crop_rect для новой виньетки.
-  • PTZ-кнопки Pan/Tilt при динамическом кропе двигают цель, иначе физически двигают камеру.
-  • Добавлены запоминание базового положения PTZ/цели и возврат клавишей 0.
-
-v12.0 — глубокая переработка:
-  • Убрано дублирование ползунков (opacity/feather) — один обработчик,
-    оба меню синхронизируются автоматически
-  • Вынесен _open_camera() — единая точка открытия камеры вместо
-    трёх копий одного и того же кода
-  • Кэш круглой маски — пересчёт только при изменении размера/feather
-  • Исправлен баг switch_camera: при ошибке откат на старый индекс
-  • Убран monkey-patching _apply_dark_menu_style
-  • Действия камеры (QAction) переиспользуются в обоих меню
-  • Упрощён build_alpha_mask (лишние промежуточные приведения типов)
-  • on_tick: убрана двойная копия кадра, log_cap_props убран из горячего пути
-  • contextMenuEvent очищен от ручной синхронизации состояний
-  • force_quit/closeEvent — однократная очистка ресурсов
-  • Убраны мёртвые методы: apply_menu_opacity, ensure_first_run_files,
-    app_exe_dir, _is_frozen
-  • import time убран (не использовался)
-
-v13.5 — переписанный модуль хромакея:
-  • Хромакей переписан с нуля как изолированный блок кода.
-    Модель данных: вместо плоских pickA/B/tolA/B используется
-    список из 4 слотов (PickSlot). Слоты A и B включены по
-    умолчанию, C и D — выключены, у всех есть чекбокс.
-  • Совместимость: при загрузке старых config.json со схемой
-    pickA/B/tolA/B значения мигрируют в новую структуру.
-  • HSV доработан:
-      – ползунки min/max связаны (нижний толкает верхний только
-        когда упирается, и наоборот)
-      – чекбокс «Кольцевой диапазон H» допускает h_min > h_max
-        (для красного цвета, который лежит по обе стороны 0)
-      – HSV-маска складывается с масками пипеток через ИЛИ —
-        работают одновременно, если включить чекбокс HSV
-      – кнопка «Заполнить HSV из пипетки» — берёт цвет из любого
-        включённого слота и расставляет диапазоны вокруг
-  • Превью в диалоге — переключатель «Оригинал / Результат / Маска»:
-      – «Оригинал» — кадр + точки пипеток (как было)
-      – «Результат» — кеинг применён, под прозрачностью шахматка
-      – «Маска» — чёрно-белая альфа-маска (для отладки порогов)
-  • Кнопка «Применить» заменена на «Сбросить настройки хромакея»
-    (она теперь делает осмысленную работу).
-  • Виньетка переписана аналитически: вместо «бинарная маска +
-    cv2.GaussianBlur» используется формула smoothstep по расстоянию
-    от центра. Это даёт идеально симметричный мягкий край (нижний
-    такой же, как верхний), без зависимости от паддинга гаусса.
-    Радиус круга ровно size/2 — окно не «сжимается» с feather.
-
-v13.6 — единая мягкость, hotkeys, пересборка меню:
-  • Один ползунок «Мягкость края» вместо двух — управляет
-    виньеткой и кеингом синхронно, чтобы переходы выглядели как
-    одна общая мягкость. edge_feather из state и feather у chroma
-    остаются в модели (для обратной совместимости), но связаны.
-  • Допуск каждого слота пипетки — пара слайдер+спин (как HSV).
-  • Новый диалог «Hotkeys…» с редактируемыми клавишами через
-    QKeySequenceEdit. Привязки создаются динамически из config,
-    конфликтные сочетания подсвечиваются и не сохраняются.
-  • «О программе» переделано в стиле NumLockCalc: единое тёмное
-    полотно с подзаголовками, без иконки 64×64 и группбоксов.
-    Ссылки: автор @AKudlay_ru, канал @RoundCam.
-  • Контекстное меню перестроено:
-      – Подменю «Окно» (Включить, Всегда поверх, Отразить,
-        Игнорировать мышь, Круг/Квадрат как радиокнопки).
-      – Хромакей/Кроп/Виртуальная камера — пункты, ведущие
-        прямо в свои диалоги. Чекбоксы «Включена» переехали
-        внутрь этих диалогов.
-      – Сброс / Непрозрачность / Hotkeys / О программе / Закрыть.
-  • Меню трея идентично контекстному (плюс «Показать окно»).
-
-v13.8 — переработка виртуальной камеры (текущая публичная):
-  • Виртуальная камера теперь по умолчанию использует разрешение
-    физического источника (не насильно 1280×720). Никаких чёрных
-    полос и обрезок при стандартных пропорциях. Аргумент
-    --vcam-res остался как override.
-  • Чекбокс «По ширине окна» убран из диалога — вместо него
-    ползунок «Масштаб» (50–200%): крупнее/мельче лицо в кадре.
-  • Кнопка «Обновить список камер» в подменю «Камера» —
-    пересканирует доступные устройства без перезапуска. Полезно,
-    если включить OBS Virtual Camera уже после старта программы.
-  • Новый режим «Лицо в круг» — имитирует круглую аватарку
-    видео-сервиса (Я.Телемост и т.п.):
-      – загружается фон-картинка через «Загрузить фон…»
-      – на ней автоматически детектируется белый круг
-        (cv2.HoughCircles) — это то место, куда будет вписано
-        живое лицо
-      – позицию и радиус круга можно поправить вручную
-      – камера с кеингом маскируется этим круглым окном и
-        накладывается ровно в центр обнаруженного круга
-  • Альтернативный режим «Простая подкладка» — фон просто
-    подставляется под прозрачные области кеинга, без круга.
-  • Превью результата прямо в диалоге vcam — без него
-    настраивать «лицо в круг» было бы пыткой.
-  • Загруженный фон хранится только как путь в config
-    (без копирования файла — пользователь сам отвечает за него).
-  • Добавлены настройки фона для телемоста
-"""
+"""КругоЗор 15.2. Плавающее окно, локальный просмотр и виртуальная камера."""
 
 from __future__ import annotations
 
@@ -163,6 +37,8 @@ except Exception:
 
 from PyQt5 import QtCore, QtGui, QtWidgets
 from PyQt5.QtCore import Qt, QTimer
+from kgz_broadcast import BroadcastWindow
+from kgz_camera import BROWSER_CAMERA, BrowserCamera, read_frame
 from PyQt5.QtGui import QImage, QPainter, QRegion, QIcon, QPixmap, QCloseEvent
 from PyQt5.QtWidgets import (
     QWidget, QApplication, QMenu, QAction, QDialog, QLabel, QPushButton,
@@ -214,7 +90,9 @@ def _load_embedded_icon() -> QIcon:
 # Константы
 # ---------------------------------------------------------------------------
 APP_NAME    = "КругоЗор"
-APP_VERSION = "15.0-full-worker — 18.05.2026"
+APP_VERSION = "15.2"
+FACTORY = {'state': {'vcam_enabled': False, 'vcam_mode': 'circle', 'vcam_scale': 100, 'vcam_circle_x': 427, 'vcam_circle_y': 241, 'vcam_circle_r': 147, 'vcam_builtin_bg': 'gradient', 'vcam_avatar_bg_color': '#242429'}, 'chroma': {'enabled': True, 'hybrid_enabled': True, 'use_hsv': False}, 'dynamic_crop': {'enabled': True, 'auto_composition': True, 'composition_profile': 'shoulders', 'circle_to_head': 2.36, 'offset_y': 0.04, 'crop_padding': 1.23, 'auto_zoom_enabled': True, 'zoom_mode': 'auto', 'detector': 'mediapipe'}, 'ptz': {'enabled': False}}
+HAAR_OK = hasattr(cv2, "CascadeClassifier") and hasattr(cv2, "CASCADE_SCALE_IMAGE") and Path(cv2.data.haarcascades, "haarcascade_frontalface_default.xml").is_file()
 CONTACT     = "Андрей Кудлай, телеграм: @akudlay_ru"
 
 # ---------------------------------------------------------------------------
@@ -276,6 +154,9 @@ atexit.register(_release_instance_mutex)
 # ---------------------------------------------------------------------------
 def _app_dir() -> str:
     """Папка, в которой лежит скрипт или собранный .exe."""
+    portable_home = globals().get("_PORTABLE_HOME")
+    if portable_home is not None:
+        return portable_home
     if getattr(sys, "frozen", False):
         # Запущено из PyInstaller/Nuitka — берём директорию exe
         return os.path.dirname(os.path.abspath(sys.executable))
@@ -293,10 +174,8 @@ def _data_dir() -> str:
         for sub in ("", "Logs", "Snapshots"):
             os.makedirs(os.path.join(base, sub), exist_ok=True)
         # Проверка записи
-        probe = os.path.join(base, ".write_test")
-        with open(probe, "w") as f:
-            f.write("ok")
-        os.remove(probe)
+        with tempfile.NamedTemporaryFile(dir=base, prefix="write-test-") as probe:
+            probe.write(b"ok")
     except Exception as e:
         # На этом этапе QApplication ещё нет — используем ctypes MessageBox
         msg = (f"Не могу создать или записать в папку:\n{base}\n\n"
@@ -465,7 +344,7 @@ def _can_open_camera(index: int, backend: int) -> bool:
 # Поиск камер
 # ---------------------------------------------------------------------------
 def find_cameras(max_search: int = 10,
-                 skip_index: int = -1) -> list:
+                 skip_index: int = -1, reserved_indices=()) -> list:
     """Ищет доступные камеры без утечек VideoCapture.
 
     skip_index — уже открытая камера: добавляем её в список без повторного
@@ -474,12 +353,12 @@ def find_cameras(max_search: int = 10,
     backend = cv2.CAP_DSHOW if os.name == "nt" else cv2.CAP_ANY
     indices = []
     for i in range(max_search):
-        if i == skip_index:
+        if i == skip_index or i in reserved_indices:
             indices.append(i)
             continue
         if _can_open_camera(i, backend):
             indices.append(i)
-    return indices
+    return indices + [BROWSER_CAMERA]
 
 
 # ---------------------------------------------------------------------------
@@ -495,19 +374,26 @@ class CameraCaptureLoop(QtCore.QObject):
     героическим рефакторингом, после которого обычно ищут виноватого.
     """
 
-    frame_ready = QtCore.pyqtSignal(object)
     no_frame = QtCore.pyqtSignal(int)
     stopped = QtCore.pyqtSignal()
 
     def __init__(self, lock: threading.RLock):
         super().__init__()
         self._lock = lock
+        self._frame_lock = threading.Lock()
+        self._latest_frame = None
         self._cap = None
         self._thread: threading.Thread | None = None
         self._stop_event = threading.Event()
         self._fps = 30
         self._camera_index = -1
         self._missed = 0
+
+    def take_latest_frame(self):
+        with self._frame_lock:
+            frame = self._latest_frame
+            self._latest_frame = None
+        return frame
 
     def is_running(self) -> bool:
         th = self._thread
@@ -537,6 +423,7 @@ class CameraCaptureLoop(QtCore.QObject):
         if th is not None and th.is_alive():
             return
         self._thread = None
+        self.take_latest_frame()
         if release:
             acquired = self._lock.acquire(timeout=0.25)
             if not acquired:
@@ -562,7 +449,16 @@ class CameraCaptureLoop(QtCore.QObject):
             self._cap = None
         self.stopped.emit()
 
-    def _run(self) -> None:
+    def _run(self):
+        try:
+            self._read_frames()
+        finally:
+            with self._lock:
+                cap, self._cap = self._cap, None
+                if cap is not None:
+                    cap.release()
+
+    def _read_frames(self):
         interval = 1.0 / max(1, int(self._fps or 30))
         next_time = time.perf_counter()
         while not self._stop_event.is_set():
@@ -572,56 +468,25 @@ class CameraCaptureLoop(QtCore.QObject):
                 cap = self._cap
                 if cap is not None:
                     try:
-                        ok, frame = cap.read()
+                        ok, frame = read_frame(cap)
                     except Exception:
                         ok, frame = False, None
             if ok and frame is not None:
                 self._missed = 0
-                self.frame_ready.emit(frame)
+                with self._frame_lock:
+                    self._latest_frame = (time.monotonic(), frame)
             else:
                 self._missed += 1
-                if self._missed in (1, 30, 100):
+                if self._missed in ((30, 100) if self._camera_index == BROWSER_CAMERA else (1, 3, 30, 100)):
                     self.no_frame.emit(int(self._missed))
             next_time += interval
             delay = next_time - time.perf_counter()
             if delay < 0:
                 next_time = time.perf_counter()
                 delay = 0.001
-            self._stop_event.wait(min(delay, 0.05))
+            self._stop_event.wait(delay)
 
-def get_windows_camera_names() -> list[str]:
-    """Возвращает человекочитаемые имена камер Windows.
-    OpenCV сам по себе обычно отдаёт только индексы, поэтому берём
-    FriendlyName из системного списка устройств. Если PowerShell недоступен,
-    тихо возвращаем пустой список — программа должна стартовать всегда."""
-    if os.name != "nt":
-        return []
-    try:
-        ps = (
-            "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; "
-            "$items = Get-CimInstance Win32_PnPEntity | "
-            "Where-Object { $_.PNPClass -in @('Camera','Image') -or "
-            "$_.Name -match 'camera|webcam|video|brio|insta|obs' }; "
-            "$items | Sort-Object Name | ForEach-Object { $_.Name }"
-        )
-        completed = subprocess.run(
-            ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps],
-            capture_output=True, text=True, encoding="utf-8", errors="ignore",
-            timeout=2, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        )
-        if completed.returncode != 0:
-            return []
-        names = []
-        seen = set()
-        for line in completed.stdout.splitlines():
-            name = line.strip()
-            if not name or name in seen:
-                continue
-            seen.add(name)
-            names.append(name)
-        return names
-    except Exception:
-        return []
+
 
 # ---------------------------------------------------------------------------
 # Модели состояния
@@ -660,17 +525,8 @@ class ChromaConfig:
     persist:    bool  = True
 
     def __post_init__(self):
-        # Базовый профиль хромакея из рабочего config.json пользователя:
-        # HSV-диапазон + три включённые пипетки.
-        # Создаём список тут, чтобы не делиться mutable default между
-        # экземплярами dataclass'а.
         if self.picks is None:
-            self.picks = [
-                PickSlot(enabled=True,  color=[179, 185, 183], tol=22, pos=[610, 35]),
-                PickSlot(enabled=True,  color=[150, 156, 156], tol=14, pos=[73, 266]),
-                PickSlot(enabled=True,  color=[162, 171, 172], tol=12, pos=[130, 161]),
-                PickSlot(enabled=False, color=[98, 94, 91],    tol=21, pos=[9, 453]),
-            ]
+            self.picks = [PickSlot(enabled=i == 0) for i in range(4)]
         else:
             # Если пришло из config.json — нормализуем длину до 4-х.
             # Каждый элемент мог прийти как dict (после json.load).
@@ -689,12 +545,8 @@ class ChromaConfig:
 
 @dataclass
 class CropConfig:
-    enabled: bool = True
-    rect:    list = None
-
-    def __post_init__(self):
-        if self.rect is None:
-            self.rect = [70, 33, 514, 437]
+    enabled: bool = False
+    rect: list | None = None
 
 def _normalize_composition_presets(value):
     """Возвращает три допустимых пресета, сохраняя корректные настройки."""
@@ -732,7 +584,7 @@ class DynamicCropConfig:
 
     Не смешивается с ручным CropConfig: это временный вычисляемый кроп
     для плавающего окна. Виртуальная камера, хромакей и виньетка окна
-    остаются на старом пайплайне.
+    В режиме Телемоста кадрирование применяется и к виртуальному выходу.
     """
     enabled: bool = False
     composition_presets: dict = field(default_factory=lambda: _normalize_composition_presets(None))
@@ -917,13 +769,13 @@ class AppState:
     always_on_top:   bool  = True
     click_through:   bool  = False
     window_mirror:   bool  = True
-    vcam_enabled:    bool  = True
+    vcam_enabled: bool = False
     vcam_mirror:     bool  = False
     circle_diameter: int   = 360
     pos_x:           int   = 3123
     pos_y:           int   = 10
     window_shape:    str   = "circle"
-    vcam_fit:        str   = "letterbox"   # legacy, не используется в v17+
+
     window_opacity:  float = 1.0
     edge_feather:    int   = 20
 
@@ -978,7 +830,7 @@ class AppState:
     vcam_circle_x:        int  = 805  # центр круга, X
     vcam_circle_y:        int  = 461  # центр круга, Y
     vcam_circle_r:        int  = 292  # радиус круга
-    vcam_circle_auto:     bool = False # автодетект отключён: круг задаётся вручную X/Y/R
+
 
 # ---------------------------------------------------------------------------
 # Масштаб полезного изображения внутри круглой виньетки
@@ -1719,7 +1571,7 @@ HOTKEY_DEFINITIONS = (
     ("vcam_toggle",    "Виртуальная камера: вкл/выкл",      "V",      "shortcut", None),
     ("vcam_mirror",    "Виртуальная камера: зеркало",       "B",      "shortcut", None),
     ("window_mirror",  "Окно: зеркало",                     "M",      "shortcut", None),
-    ("dynamic_crop_toggle", "Динамический кроп: вкл/выкл",   "",       "menu",     "act_dynamic_crop"),
+    ("dynamic_crop_toggle", "Динамический кроп: вкл/выкл",   "",       "shortcut", None),
     ("dynamic_auto_zoom_toggle", "Динамический кроп: автозум", "",      "menu",     "act_dynamic_auto_zoom"),
     ("dynamic_lock_zoom", "Динамический кроп: зафиксировать масштаб", "", "menu",  "act_dynamic_lock_zoom"),
     ("scale_up",       "Окно: увеличить",                  "+",  "shortcut", None),
@@ -1769,12 +1621,12 @@ class ChromaDialog(QDialog):
 
     def __init__(self, parent, chroma: ChromaConfig, get_frame_callable, owner=None):
         super().__init__(parent)
-        self.setWindowTitle("КругоЗор — Хромакей / Виньетка / Кроп / Виртуальная камера")
+        self.setWindowTitle("КругоЗор | Настройки")
         self.setWindowFlags(self.windowFlags() | Qt.WindowStaysOnTopHint)
         _apply_dark_title_bar(self)
         self.setModal(False)
         self.setStyleSheet(STYLE_QSS)
-        self.resize(980, 760)
+        self.resize(980, min(760, QApplication.primaryScreen().availableGeometry().height()-80))
         self.setMinimumWidth(800)
 
         self.chroma = chroma
@@ -1782,6 +1634,7 @@ class ChromaDialog(QDialog):
         self.owner = owner
         self._pick_target = None
         self._preview_mode = "orig"
+        self._active_pick = 0
         self._crop_dragging = False
         self._crop_start_pt = None
         self._crop_end_pt = None
@@ -1820,7 +1673,7 @@ class ChromaDialog(QDialog):
             tol_sld.setRange(0, 255)
             tol_spin = QSpinBox()
             tol_spin.setRange(0, 255)
-            tol_spin.setFixedWidth(58)
+            tol_spin.setFixedWidth(68)
             self._slot_widgets.append((chk, pick_btn, swatch, rgb_lbl, tol_sld, tol_spin))
 
         self.use_hsv_chk = QCheckBox("Использовать HSV-диапазон")
@@ -1836,7 +1689,7 @@ class ChromaDialog(QDialog):
                 sld.setRange(lo, hi)
                 spn = QSpinBox()
                 spn.setRange(lo, hi)
-                spn.setFixedWidth(58)
+                spn.setFixedWidth(68)
                 self._hsv_sliders[full] = sld
                 self._hsv_spins[full] = spn
 
@@ -1849,7 +1702,7 @@ class ChromaDialog(QDialog):
         self.window_scale_sld = QSlider(Qt.Horizontal)
         self.window_scale_sld.setRange(70, 100)
         self.window_scale_lbl = QLabel("")
-        self.persist_chk = QCheckBox("Сохранять настройки (config.json)")
+        self.persist_chk = QCheckBox("Сохранять изменения в этом сеансе")
 
         self.mode_orig_rb = QtWidgets.QRadioButton("Оригинал")
         self.mode_result_rb = QtWidgets.QRadioButton("Результат")
@@ -1890,7 +1743,7 @@ class ChromaDialog(QDialog):
         # Кроп внутри этого же окна
         # ------------------------------------------------------------------
         self.crop_enabled_chk = QCheckBox("Кроп включён")
-        self.crop_hint_lbl = QLabel("ЛКМ по главному предпросмотру — выделить область кропа. ПКМ — сбросить выделение. Кроп влияет только на плавающее окно и превью виньетки; виртуальная камера получает полный кадр.")
+        self.crop_hint_lbl = QLabel("На вкладке Кроп выделите рамку мышью. Правая кнопка сбрасывает кроп. Кроп влияет на окно и режим Телемоста.")
         self.crop_hint_lbl.setWordWrap(True)
         self.crop_hint_lbl.setStyleSheet("color:#aeb7c2;")
         self.crop_rect_lbl = QLabel("Кроп: —")
@@ -1918,15 +1771,15 @@ class ChromaDialog(QDialog):
         self.dynamic_face_x_sld = _mk_slider(-50, 50, 0)
         self.dynamic_face_y_sld = _mk_slider(-50, 50, -5)
         self.dynamic_padding_sld = _mk_slider(100, 160, 108)
-        self.dynamic_smoothing_sld = _mk_slider(0, 80, 42)
-        self.dynamic_scale_smoothing_sld = _mk_slider(0, 80, 22)
+        self.dynamic_smoothing_sld = _mk_slider(3, 80, 42)
+        self.dynamic_scale_smoothing_sld = _mk_slider(3, 80, 22)
         self.dynamic_return_speed_sld = _mk_slider(0, 100, 0)
         self.dynamic_center_dead_zone_sld = _mk_slider(0, 30, 6)
         self.dynamic_scale_dead_zone_sld = _mk_slider(0, 30, 8)
         self.dynamic_max_offset_sld = _mk_slider(5, 100, 50)
         self.dynamic_analysis_sld = _mk_slider(DYNAMIC_CROP_ANALYSIS_MIN, DYNAMIC_CROP_ANALYSIS_MAX, DEFAULT_ANALYSIS_SCALE_PERCENT)
         self.dynamic_min_face_sld = _mk_slider(24, 600, MIN_FACE_SIZE_FULL_FRAME)
-        self.dynamic_panel_width_sld = _mk_slider(120, 1000, VIGNETTE_PANEL_WIDTH)
+
         self.dynamic_nudge_sld = _mk_slider(1, 100, 10)
         self.dynamic_tracking_mode_combo = QtWidgets.QComboBox(self)
         self.dynamic_tracking_mode_combo.addItem("Глаза + межзрачковое расстояние", "eyes_ipd")
@@ -1940,8 +1793,10 @@ class ChromaDialog(QDialog):
 
         self.dynamic_detector_combo = QtWidgets.QComboBox(self)
         self.dynamic_detector_combo.addItem("MediaPipe / landmarks", "mediapipe")
-        self.dynamic_detector_combo.addItem("OpenCV Haar", "haar")
-        self.dynamic_detector_combo.setToolTip("MediaPipe использует landmarks и точку между глазами; если mediapipe не установлен, модуль сам откатится на Haar.")
+        if HAAR_OK:
+            self.dynamic_detector_combo.addItem("OpenCV Haar", "haar")
+        else:
+            self.dynamic_detector_combo.setToolTip("Haar недоступен в текущей сборке OpenCV")
 
         self.dynamic_circle_val_lbl = QLabel("")
         self.dynamic_circle_x_val_lbl = QLabel("")
@@ -1957,14 +1812,14 @@ class ChromaDialog(QDialog):
         self.dynamic_max_offset_val_lbl = QLabel("")
         self.dynamic_analysis_val_lbl = QLabel("")
         self.dynamic_min_face_val_lbl = QLabel("")
-        self.dynamic_panel_width_val_lbl = QLabel("")
+
         self.dynamic_nudge_val_lbl = QLabel("")
         for _lbl in (
             self.dynamic_circle_val_lbl, self.dynamic_circle_x_val_lbl, self.dynamic_circle_y_val_lbl,
             self.dynamic_face_x_val_lbl, self.dynamic_face_y_val_lbl, self.dynamic_padding_val_lbl,
             self.dynamic_smoothing_val_lbl, self.dynamic_scale_smoothing_val_lbl,
             self.dynamic_return_speed_val_lbl, self.dynamic_center_dead_zone_val_lbl, self.dynamic_scale_dead_zone_val_lbl,
-            self.dynamic_max_offset_val_lbl, self.dynamic_analysis_val_lbl, self.dynamic_min_face_val_lbl, self.dynamic_panel_width_val_lbl,
+            self.dynamic_max_offset_val_lbl, self.dynamic_analysis_val_lbl, self.dynamic_min_face_val_lbl,
             self.dynamic_nudge_val_lbl,
         ):
             _lbl.setMinimumWidth(46)
@@ -1990,7 +1845,7 @@ class ChromaDialog(QDialog):
         self.ptz_show_debug_chk = QCheckBox("Показывать PTZ-разметку")
 
         self.ptz_edge_guard_sld = _mk_slider(0, 30, 10)
-        self.ptz_focus_third_sld = _mk_slider(20, 45, 33)
+        self.ptz_focus_third_sld = _mk_slider(20, 38, 33)
         self.ptz_cooldown_sld = _mk_slider(1, 60, 8)
         self.ptz_pan_step_sld = _mk_slider(1, 100, 10)
         self.ptz_tilt_step_sld = _mk_slider(1, 100, 10)
@@ -2030,12 +1885,7 @@ class ChromaDialog(QDialog):
         self.ptz_zoom_in_btn = QPushButton("Zoom +")
         self.ptz_zoom_out_btn = QPushButton("Zoom −")
 
-        # Эти кнопки оставлены как быстрый физический тест. Основные Pan/Tilt
-        # выше теперь тоже всегда физические; композиционная цель живёт отдельно.
-        self.ptz_phys_left_btn = QPushButton("Физ. ←")
-        self.ptz_phys_right_btn = QPushButton("Физ. →")
-        self.ptz_phys_up_btn = QPushButton("Физ. ↑")
-        self.ptz_phys_down_btn = QPushButton("Физ. ↓")
+
         self.ptz_read_position_btn = QPushButton("Считать из камеры")
 
         self.ptz_remember_home_btn = QPushButton("Запомнить базу")
@@ -2065,7 +1915,7 @@ class ChromaDialog(QDialog):
             self.dynamic_max_offset_sld,
             self.dynamic_analysis_sld,
             self.dynamic_min_face_sld,
-            self.dynamic_panel_width_sld,
+
             self.dynamic_nudge_sld,
         )
         self._dynamic_setting_widgets = self._dynamic_setting_sliders + (
@@ -2085,7 +1935,7 @@ class ChromaDialog(QDialog):
         # Виньетка: настройки окна, перенесённые из контекстного меню
         # ------------------------------------------------------------------
         self.vignette_on_top_chk = QCheckBox("Поверх всех окон")
-        self.vignette_click_through_chk = QCheckBox("Прокликиваемый")
+        self.vignette_click_through_chk = QCheckBox("Пропускать щелчки мыши")
         self.vignette_mirror_chk = QCheckBox("Отразить")
         self.vignette_opacity_lbl = QLabel("Непрозрачность: 100%")
         self.vignette_opacity_sld = QSlider(Qt.Horizontal)
@@ -2178,7 +2028,7 @@ class ChromaDialog(QDialog):
         vig_box = QGroupBox("Плавающее окно")
         vig_lay = QVBoxLayout(vig_box)
         vig_lay.addWidget(self.vignette_preview_lbl)
-        vcam_prev_box = QGroupBox("Выход виртуальной камеры")
+        vcam_prev_box = QGroupBox("Предпросмотр выхода")
         vcp_lay = QVBoxLayout(vcam_prev_box)
         vcp_lay.addWidget(self.vcam_preview_lbl)
         side_preview_col.addWidget(vig_box)
@@ -2195,12 +2045,13 @@ class ChromaDialog(QDialog):
         root.addWidget(self.settings_tabs, 3)
 
         bottom = QHBoxLayout()
+        status = QHBoxLayout()
+        status.addWidget(self.camera_status_lbl, 1)
+        status.addWidget(self.vcam_status_lbl, 1)
+        root.addLayout(status)
         bottom.addWidget(self.persist_chk)
         bottom.addStretch(1)
-        bottom.addWidget(self.camera_status_lbl)
-        bottom.addSpacing(12)
-        bottom.addWidget(self.vcam_status_lbl)
-        bottom.addSpacing(12)
+        self.settings_tabs.currentChanged.connect(lambda index: self.reset_btn.setVisible(index == 0))
         bottom.addWidget(self.reset_btn)
         bottom.addWidget(self.close_btn)
         root.addLayout(bottom)
@@ -2228,10 +2079,12 @@ class ChromaDialog(QDialog):
             self._hsv_spins[f"{key}_max"].valueChanged.connect(lambda v, k=key: self._on_hsv_changed(k, "max", v))
 
         self.use_hsv_chk.toggled.connect(lambda v: setattr(self.chroma, "use_hsv", bool(v)))
+        self.use_hsv_chk.toggled.connect(lambda _: self.owner and self.owner.save_config())
         self.h_wrap_chk.toggled.connect(self._on_h_wrap_toggled)
         self.hsv_pick_btn.clicked.connect(self._fill_hsv_from_pick)
         self.feather_sld.valueChanged.connect(self._on_feather_changed)
         self.persist_chk.toggled.connect(lambda v: setattr(self.chroma, "persist", bool(v)))
+        self.persist_chk.toggled.connect(lambda v: v and self.owner and self.owner.save_config())
 
         if self.owner is not None and hasattr(self.owner, "_on_feather"):
             self.vignette_sld.valueChanged.connect(self.owner._on_feather)
@@ -2285,10 +2138,7 @@ class ChromaDialog(QDialog):
         self.ptz_down_btn.clicked.connect(lambda: self._ptz_manual("tilt", 1))
         self.ptz_zoom_in_btn.clicked.connect(lambda: self._ptz_manual("zoom", 1))
         self.ptz_zoom_out_btn.clicked.connect(lambda: self._ptz_manual("zoom", -1))
-        self.ptz_phys_left_btn.clicked.connect(lambda: self._ptz_manual_physical("pan", -1))
-        self.ptz_phys_right_btn.clicked.connect(lambda: self._ptz_manual_physical("pan", 1))
-        self.ptz_phys_up_btn.clicked.connect(lambda: self._ptz_manual_physical("tilt", -1))
-        self.ptz_phys_down_btn.clicked.connect(lambda: self._ptz_manual_physical("tilt", 1))
+
         self.ptz_read_position_btn.clicked.connect(lambda: self._sync_ptz_position_sliders(read_camera=True))
         self.ptz_remember_home_btn.clicked.connect(self._ptz_remember_home)
         self.ptz_return_home_btn.clicked.connect(self._ptz_return_home)
@@ -2401,6 +2251,7 @@ class ChromaDialog(QDialog):
             sl.addWidget(swatch, row, 2)
             sl.addWidget(rgb_lbl, row, 3)
             sl.addWidget(tol_sld, row, 4)
+            sl.addWidget(_tol_spin, row, 5)
         feather_row = len(self._slot_widgets)
         sl.addWidget(self.feather_lbl, feather_row, 1, 1, 3)
         sl.addWidget(self.feather_sld, feather_row, 4)
@@ -2414,11 +2265,13 @@ class ChromaDialog(QDialog):
         for row_idx, (label, key, _lo, _hi) in enumerate(self._hsv_fields, 1):
             hl.addWidget(QLabel(f"{label} min"), row_idx, 0)
             hl.addWidget(self._hsv_sliders[f"{key}_min"], row_idx, 1)
-            hl.addWidget(QLabel(f"{label} max"), row_idx, 2)
-            hl.addWidget(self._hsv_sliders[f"{key}_max"], row_idx, 3)
+            hl.addWidget(QLabel(f"{label} max"), row_idx, 3)
+            hl.addWidget(self._hsv_sliders[f"{key}_max"], row_idx, 4)
+            hl.addWidget(self._hsv_spins[key+"_min"], row_idx, 2)
+            hl.addWidget(self._hsv_spins[key+"_max"], row_idx, 5)
         hl.addWidget(self.hsv_pick_btn, len(self._hsv_fields) + 1, 0, 1, 4)
         hl.setColumnStretch(1, 1)
-        hl.setColumnStretch(3, 1)
+        hl.setColumnStretch(4, 1)
         root.addWidget(hsv_box)
         root.addStretch(1)
         return box
@@ -2433,6 +2286,10 @@ class ChromaDialog(QDialog):
         root.addWidget(self.vignette_sld, 1, 1)
         root.addWidget(self.vignette_opacity_lbl, 1, 2)
         root.addWidget(self.vignette_opacity_sld, 1, 3)
+        self.window_scale_lbl.setText("Масштаб без автокропа")
+        root.addWidget(self.window_scale_lbl, 2, 0)
+        root.addWidget(self.window_scale_sld, 2, 1, 1, 3)
+        self.window_scale_sld.valueChanged.connect(self._on_window_scale_changed)
         root.setColumnStretch(1, 1)
         root.setColumnStretch(3, 1)
         return box
@@ -2503,7 +2360,7 @@ class ChromaDialog(QDialog):
         dl.addWidget(self.dynamic_detector_combo, row, 1, 1, 2); row += 1
         self._add_dynamic_slider_row(dl, row, "Анализ кадра", self.dynamic_analysis_sld, self.dynamic_analysis_val_lbl, "Процент исходного кадра для детектора лица."); row += 1
         self._add_dynamic_slider_row(dl, row, "Мин. лицо", self.dynamic_min_face_sld, self.dynamic_min_face_val_lbl, "Минимальный размер лица в исходном кадре."); row += 1
-        self._add_dynamic_slider_row(dl, row, "Панель виньетки", self.dynamic_panel_width_sld, self.dynamic_panel_width_val_lbl, "Ширина будущей правой панели предпросмотра. Сейчас только сохраняется."); row += 1
+
         self._add_dynamic_slider_row(dl, row, "Шаг стрелок", self.dynamic_nudge_sld, self.dynamic_nudge_val_lbl, "Смещение за одно нажатие стрелки."); row += 1
 
         dl.addWidget(self._dynamic_header("Управление стрелками"), row, 0, 1, 3); row += 1
@@ -2530,18 +2387,7 @@ class ChromaDialog(QDialog):
         root.addWidget(self.crop_reset_btn, 5, 1)
         return box
 
-    def _add_ptz_slider_row(self, layout: QGridLayout, row: int,
-                            label: str, slider: QSlider, value_label: QLabel, tip: str = ""):
-        lbl = QLabel(label)
-        if tip:
-            lbl.setToolTip(tip)
-            slider.setToolTip(tip)
-            value_label.setToolTip(tip)
-        layout.addWidget(lbl, row, 0)
-        layout.addWidget(slider, row, 1)
-        layout.addWidget(value_label, row, 2)
-        layout.setColumnStretch(1, 1)
-
+    _add_ptz_slider_row = _add_dynamic_slider_row
     def _build_ptz_panel(self) -> QGroupBox:
         box = QGroupBox("PTZ камера")
         root = QGridLayout(box)
@@ -2586,15 +2432,7 @@ class ChromaDialog(QDialog):
         btn_lay.addStretch(1)
         root.addWidget(btn_row, row, 0, 1, 3); row += 1
 
-        phys_row = QWidget(box)
-        phys_lay = QHBoxLayout(phys_row)
-        phys_lay.setContentsMargins(0, 0, 0, 0)
-        phys_lay.addWidget(QLabel("Физический тест:"))
-        for btn in (self.ptz_phys_left_btn, self.ptz_phys_right_btn, self.ptz_phys_up_btn, self.ptz_phys_down_btn):
-            phys_lay.addWidget(btn)
-        phys_lay.addWidget(self.ptz_read_position_btn)
-        phys_lay.addStretch(1)
-        root.addWidget(phys_row, row, 0, 1, 3); row += 1
+        root.addWidget(self.ptz_read_position_btn, row, 0, 1, 3); row += 1
 
         home_row = QWidget(box)
         home_lay = QHBoxLayout(home_row)
@@ -2741,13 +2579,11 @@ class ChromaDialog(QDialog):
         if self.owner is None:
             self.camera_status_lbl.setText("")
             return
-        cap = getattr(self.owner, "cap", None)
-        if cap is not None and cap.isOpened():
-            w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
-            h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
-            fps = int(round(cap.get(cv2.CAP_PROP_FPS) or (self.owner.fps or 30)))
-            name = self.owner.camera_display_name(self.owner.camera_index, include_props=False) if hasattr(self.owner, "camera_display_name") else f"Камера {self.owner.camera_index}"
-            self.camera_status_lbl.setText(f"{name} · {w}×{h} · {fps} FPS")
+        if self.owner.cap is not None:
+            if self.owner.camera_index == BROWSER_CAMERA and self.owner.last_frame_bgr is None:
+                self.camera_status_lbl.setText('Нажмите "Включить" на вкладке браузера.')
+            else:
+                self.camera_status_lbl.setText(self.owner.camera_display_name(self.owner.camera_index, include_props=True))
         else:
             self.camera_status_lbl.setText("Камера выключена")
 
@@ -2769,6 +2605,7 @@ class ChromaDialog(QDialog):
                 w.blockSignals(True)
             chk.setChecked(bool(slot.enabled))
             tol_sld.setValue(int(slot.tol))
+            tol_sld.setToolTip(f"Допуск {self.PICK_LABELS[i]}: {slot.tol}")
             tol_spin.setValue(int(slot.tol))
             for w in (chk, tol_sld, tol_spin):
                 w.blockSignals(False)
@@ -2956,7 +2793,7 @@ class ChromaDialog(QDialog):
         cfg = getattr(self.owner, "ptz", None)
         if cfg is None:
             return
-        cfg.enabled = bool(self.ptz_enabled_chk.isChecked())
+        cfg.enabled = bool(self.owner.dynamic_crop.enabled and self.ptz_enabled_chk.isChecked())
         cfg.trigger_edge_guard = bool(self.ptz_edge_guard_chk.isChecked())
         cfg.trigger_focus_vertical_thirds = bool(self.ptz_focus_thirds_chk.isChecked())
         cfg.invert_pan = bool(self.ptz_invert_pan_chk.isChecked())
@@ -2994,21 +2831,6 @@ class ChromaDialog(QDialog):
         if not ok:
             QMessageBox.information(self, "PTZ", "Камера или драйвер не приняли команду PTZ через OpenCV. Это не ошибка КругоЗора: часть камер не отдаёт Pan/Tilt/Zoom через CAP_PROP.")
 
-    def _ptz_manual_physical(self, axis: str, direction: int):
-        """Всегда двигает физическую камеру, даже если динамический кроп включён."""
-        if self.owner is None:
-            return
-        if axis == "pan":
-            ok = self.owner._ptz_pan(int(direction), reason="manual physical")
-        elif axis == "tilt":
-            ok = self.owner._ptz_tilt(int(direction), reason="manual physical")
-        elif axis == "zoom":
-            ok = self.owner._ptz_zoom(int(direction), reason="manual physical")
-        else:
-            ok = False
-        self._sync_ptz_position_sliders(read_camera=False)
-        if not ok:
-            QMessageBox.information(self, "PTZ", "Камера или драйвер не приняли физическую PTZ-команду через OpenCV. Проверьте драйвер/DirectShow-доступ к Pan/Tilt/Zoom.")
 
     def _ptz_remember_home(self):
         if self.owner is None:
@@ -3077,6 +2899,7 @@ class ChromaDialog(QDialog):
         if self.owner is None:
             return
         cfg = getattr(self.owner, "dynamic_crop", DynamicCropConfig())
+        self.composition_preset_combo.setCurrentIndex(max(0, self.composition_preset_combo.findData(cfg.composition_profile)))
         self._set_slider_quiet(self.dynamic_analysis_sld, int(getattr(cfg, "analysis_scale_percent", DEFAULT_ANALYSIS_SCALE_PERCENT)))
         self._set_slider_quiet(self.dynamic_smoothing_sld, int(round(float(getattr(cfg, "position_smoothing", getattr(cfg, "smoothing", DEFAULT_SMOOTHING))) * 100)))
         self._set_slider_quiet(self.dynamic_scale_smoothing_sld, int(round(float(getattr(cfg, "scale_smoothing", 0.22)) * 100)))
@@ -3091,7 +2914,7 @@ class ChromaDialog(QDialog):
         self._set_slider_quiet(self.dynamic_scale_dead_zone_sld, int(round(float(getattr(cfg, "scale_dead_zone", 0.08)) * 100)))
         self._set_slider_quiet(self.dynamic_max_offset_sld, int(round(float(getattr(cfg, "max_composition_offset", MAX_COMPOSITION_OFFSET)) * 100)))
         self._set_slider_quiet(self.dynamic_min_face_sld, int(getattr(cfg, "min_face_size_full_frame", MIN_FACE_SIZE_FULL_FRAME)))
-        self._set_slider_quiet(self.dynamic_panel_width_sld, int(getattr(cfg, "vignette_panel_width", VIGNETTE_PANEL_WIDTH)))
+
         self._set_slider_quiet(self.dynamic_nudge_sld, int(round(float(getattr(cfg, "nudge_step", COMPOSITION_NUDGE_STEP)) * 1000)))
 
         mode_idx = self.dynamic_tracking_mode_combo.findData(str(getattr(cfg, "tracking_mode", "eyes_ipd") or "eyes_ipd"))
@@ -3121,6 +2944,7 @@ class ChromaDialog(QDialog):
             widget.setChecked(value)
             widget.blockSignals(False)
         self._update_dynamic_slider_labels()
+        self.dynamic_circle_sld.setEnabled(cfg.enabled and cfg.auto_zoom_enabled)
 
     def _update_dynamic_slider_labels(self):
         values = {
@@ -3138,7 +2962,7 @@ class ChromaDialog(QDialog):
             self.dynamic_max_offset_val_lbl: f"{self.dynamic_max_offset_sld.value() / 100:.2f}",
             self.dynamic_analysis_val_lbl: f"{self.dynamic_analysis_sld.value()}%",
             self.dynamic_min_face_val_lbl: f"{self.dynamic_min_face_sld.value()} px",
-            self.dynamic_panel_width_val_lbl: f"{self.dynamic_panel_width_sld.value()} px",
+
             self.dynamic_nudge_val_lbl: f"{self.dynamic_nudge_sld.value() / 1000:.3f}",
         }
         for lbl, text in values.items():
@@ -3173,7 +2997,7 @@ class ChromaDialog(QDialog):
         cfg.max_composition_offset = float(max_offset)
         cfg.analysis_scale_percent = int(self.dynamic_analysis_sld.value())
         cfg.min_face_size_full_frame = int(self.dynamic_min_face_sld.value())
-        cfg.vignette_panel_width = int(self.dynamic_panel_width_sld.value())
+
         cfg.nudge_step = float(clamp(self.dynamic_nudge_sld.value() / 1000.0, 0.001, 0.100))
         cfg.arrows_move_face = bool(self.dynamic_arrows_move_face_chk.isChecked())
         cfg.invert_arrows_x = bool(self.dynamic_invert_x_chk.isChecked())
@@ -3240,19 +3064,21 @@ class ChromaDialog(QDialog):
         runtime = getattr(self.owner, "_dynamic_crop_runtime", None)
         face = getattr(runtime, "face", None)
         circle = getattr(runtime, "circle", None)
-        if face is None or circle is None or face.size <= 1 or circle.diameter <= 1:
+        if not runtime.face_found or face is None or circle is None or face.size <= 1 or circle.diameter <= 1:
             QMessageBox.information(self, "Нет лица", "Сначала дождитесь захвата лица динамическим кропом.")
             return
         self.dynamic_circle_sld.setValue(int(round(clamp(circle.diameter / face.size, DYNAMIC_CROP_MIN_CIRCLE_TO_HEAD, DYNAMIC_CROP_MAX_CIRCLE_TO_HEAD) * 100)))
-        self.dynamic_face_x_sld.setValue(int(round(clamp((face.cx - circle.cx) / circle.diameter, -1.0, 1.0) * 100)))
-        self.dynamic_face_y_sld.setValue(int(round(clamp((face.cy - circle.cy) / circle.diameter, -1.0, 1.0) * 100)))
+        cfg = self.owner.dynamic_crop
+        shift = {"head": -.07, "shoulders": -.12, "torso": -.16}.get(cfg.composition_profile, -.12) if cfg.auto_composition else 0
+        self.dynamic_face_x_sld.setValue(round(100*((face.cx-circle.cx)/circle.diameter + cfg.circle_offset_x)))
+        self.dynamic_face_y_sld.setValue(round(100*((face.cy-circle.cy)/circle.diameter + cfg.circle_offset_y - shift)))
         self._on_dynamic_setting_changed()
 
     def _on_dynamic_reset_params(self):
         if self.owner is None:
             return
         was_enabled = bool(getattr(self.owner.dynamic_crop, "enabled", False))
-        self.owner.dynamic_crop = DynamicCropConfig(enabled=was_enabled)
+        self.owner.dynamic_crop = DynamicCropConfig(enabled=was_enabled, composition_presets=self.owner.dynamic_crop.composition_presets)
         self.owner._dynamic_crop_runtime = DynamicCropRuntimeState()
         if hasattr(self.owner, "_reset_face_director"):
             self.owner._reset_face_director()
@@ -3294,7 +3120,7 @@ class ChromaDialog(QDialog):
         self.vignette_sld.setToolTip(f"Мягкость виньетки: {self.vignette_sld.value()}")
 
     def _update_window_scale_label(self):
-        self.window_scale_lbl.setText("")
+        self.window_scale_lbl.setText(f"Масштаб окна {self.window_scale_sld.value()}%")
 
     def _on_window_scale_changed(self, value: int):
         if self.owner is None:
@@ -3333,7 +3159,7 @@ class ChromaDialog(QDialog):
             self.chroma.enabled = bool(value)
 
     def _on_hybrid_toggled(self, value: bool):
-        if value and (self.owner is None or self.owner._ensure_hybrid_segmenter() is None):
+        if value and (self.owner is None or self.owner._ensure_hybrid_segmenter(retry=True) is None):
             self.hybrid_chk.blockSignals(True)
             self.hybrid_chk.setChecked(False)
             self.hybrid_chk.blockSignals(False)
@@ -3347,6 +3173,8 @@ class ChromaDialog(QDialog):
 
     def _on_slot_enabled(self, idx: int, value: bool):
         self.chroma.picks[idx].enabled = bool(value)
+        if self.owner:
+            self.owner.save_config()
 
     def _on_slot_tol(self, idx: int, value: int):
         value = int(value)
@@ -3358,6 +3186,8 @@ class ChromaDialog(QDialog):
                 w.setValue(value)
                 w.blockSignals(False)
         self._show_slider_tip(tol_sld, f"Допуск {self.PICK_LABELS[idx]}", value)
+        if self.owner:
+            self.owner.save_config()
 
     def _begin_pick(self, idx: int):
         self._pick_target = idx
@@ -3372,6 +3202,13 @@ class ChromaDialog(QDialog):
         value = int(value)
         setattr(self.chroma, attr, value)
         self._sync_paired(attr, value)
+        if key != "h" or not self.chroma.h_wrap:
+            other = key + ("_max" if end_name == "min" else "_min")
+            if getattr(self.chroma, key+"_min") > getattr(self.chroma, key+"_max"):
+                setattr(self.chroma, other, value)
+                self._sync_paired(other, value)
+        if self.owner:
+            self.owner.save_config()
         self._show_slider_tip(self._hsv_sliders[attr], attr.upper(), value)
 
     def _sync_paired(self, attr: str, value: int):
@@ -3383,11 +3220,16 @@ class ChromaDialog(QDialog):
 
     def _on_h_wrap_toggled(self, value: bool):
         self.chroma.h_wrap = bool(value)
+        if not value and self.chroma.h_min > self.chroma.h_max:
+            self._on_hsv_changed("h", "max", self.chroma.h_min)
+        if self.owner:
+            self.owner.save_config()
 
     def _fill_hsv_from_pick(self):
-        for slot in self.chroma.picks:
+        for idx in dict.fromkeys([self._active_pick, *range(len(self.chroma.picks))]):
+            slot = self.chroma.picks[idx]
             if slot.enabled and slot.color is not None:
-                r, g, b = slot.color
+                r, g, b = getattr(self.owner, "_live_pick_colors", {}).get(idx, slot.color)
                 bgr_pixel = np.array([[[b, g, r]]], dtype=np.uint8)
                 hsv_pixel = cv2.cvtColor(bgr_pixel, cv2.COLOR_BGR2HSV)[0, 0]
                 h, s, v = int(hsv_pixel[0]), int(hsv_pixel[1]), int(hsv_pixel[2])
@@ -3494,6 +3336,11 @@ class ChromaDialog(QDialog):
         self.crop_enabled_chk.blockSignals(False)
         for _w in getattr(self, "_dynamic_setting_widgets", ()): 
             _w.setEnabled(mode == "dynamic")
+        self._set_slider_quiet(self.window_scale_sld, self.owner.state.window_content_scale)
+        self.window_scale_sld.setEnabled(mode != "dynamic" and self.owner.state.window_shape == "circle")
+        self._update_window_scale_label()
+        self.ptz_enabled_chk.setEnabled(mode == "dynamic")
+        self.ptz_enabled_chk.setToolTip("Для автослежения включите динамический кроп")
 
     def _on_crop_mode_selected(self, mode: str):
         if self.owner is None:
@@ -3633,10 +3480,13 @@ class ChromaDialog(QDialog):
     def _update_vcam_status(self):
         if self.owner is None:
             return
-        live = self.owner.vcam is not None
+        live = self.owner.vcam is not None and self.owner._last_vcam_rgb is not None and time.monotonic()-self.owner._pending_frame_at < 1
         if live:
-            self.vcam_status_lbl.setText(f"● виртуальная LIVE · {self.owner.vcam_w}×{self.owner.vcam_h} · {self.owner.fps or 30} FPS")
+            self.vcam_status_lbl.setText(f"● виртуальная LIVE · {self.owner.vcam_w}×{self.owner.vcam_h}")
             self.vcam_status_lbl.setStyleSheet("color:#38c172;")
+        elif self.owner.state.vcam_enabled:
+            self.vcam_status_lbl.setText("Виртуальная камера ожидает видеосигнал")
+            self.vcam_status_lbl.setStyleSheet("color:#aeb7c2;")
         else:
             self.vcam_status_lbl.setText("○ виртуальная камера остановлена")
             self.vcam_status_lbl.setStyleSheet("color:#aeb7c2;")
@@ -3651,26 +3501,6 @@ class ChromaDialog(QDialog):
         self._update_vcam_status()
         self._render_vcam_preview()
 
-    def _set_vcam_running(self, value: bool):
-        if self.owner is None:
-            return
-        self.vcam_enabled_chk.setChecked(bool(value))
-        self.owner.set_vcam_enabled(bool(value))
-        self._update_vcam_status()
-
-    def _restart_vcam(self):
-        if self.owner is None:
-            return
-        try:
-            self.owner._stop_vcam()
-            self.owner.state.vcam_enabled = True
-            self.owner.act_vcam_enable.setChecked(True)
-            self.owner._start_vcam()
-        finally:
-            self.vcam_enabled_chk.blockSignals(True)
-            self.vcam_enabled_chk.setChecked(bool(self.owner.state.vcam_enabled))
-            self.vcam_enabled_chk.blockSignals(False)
-            self._update_vcam_status()
 
     def _restart_vcam_if_enabled(self):
         if self.owner is None or not bool(getattr(self.owner.state, "vcam_enabled", False)):
@@ -3789,6 +3619,17 @@ class ChromaDialog(QDialog):
         self.owner.state.vcam_builtin_bg = kind
         self._on_vcam_clear_bg()
 
+    def _remap_background(self, old, new):
+        st = self.owner.state
+        def size(img):
+            return (855,511) if img is None else (img.shape[1],img.shape[0])
+        ow, oh = size(old)
+        nw, nh = size(new)
+        st.vcam_circle_x = round(nw * clamp(st.vcam_circle_x/ow,0,1))
+        st.vcam_circle_y = round(nh * clamp(st.vcam_circle_y/oh,0,1))
+        st.vcam_circle_r = max(1, round(st.vcam_circle_r * min(nw,nh)/min(ow,oh)))
+        self._load_vcam_from_owner()
+
     def _on_vcam_load_bg(self):
         if self.owner is None:
             return
@@ -3804,32 +3645,18 @@ class ChromaDialog(QDialog):
         )
         if not path:
             return
+        old = self.owner._load_vcam_bg()
         self.owner.state.vcam_bg_path = os.path.abspath(path)
         self.owner._bg_cache = {"path": "", "img": None}
-        self._update_vcam_bg_label()
+        new = self.owner._load_vcam_bg()
+        if new is None:
+            self.owner.state.vcam_bg_path = prev
+            QMessageBox.warning(self, APP_NAME, "Не удалось открыть изображение")
+            return
+        self._remap_background(old, new)
         if self.owner.chroma.persist:
             self.owner.save_config()
 
-    def _ensure_telemost_bg_png(self) -> str:
-        if not HAVE_QTSVG or QSvgRenderer is None:
-            raise RuntimeError("PyQt5.QtSvg недоступен. Нужен для генерации встроенного фона.")
-        out_dir = Path(_data_dir()) / "vcam_backgrounds"
-        out_dir.mkdir(parents=True, exist_ok=True)
-        out_path = out_dir / "telemost_clean_circle.png"
-        svg = VCamSettingsDialog._build_telemost_svg().encode("utf-8")
-        renderer = QSvgRenderer(QtCore.QByteArray(svg))
-        if not renderer.isValid():
-            raise RuntimeError("Не удалось инициализировать SVG для фона Телемоста.")
-        image = QImage(855, 511, QImage.Format_ARGB32)
-        image.fill(Qt.transparent)
-        painter = QPainter(image)
-        painter.setRenderHint(QPainter.Antialiasing, True)
-        painter.setRenderHint(QPainter.SmoothPixmapTransform, True)
-        renderer.render(painter)
-        painter.end()
-        if not image.save(str(out_path), "PNG"):
-            raise RuntimeError(f"Не удалось сохранить PNG-фон: {out_path}")
-        return str(out_path)
 
     def _on_vcam_telemost_bg(self):
         if self.owner is None:
@@ -3845,52 +3672,31 @@ class ChromaDialog(QDialog):
     def _on_vcam_clear_bg(self):
         if self.owner is None:
             return
+        old = self.owner._load_vcam_bg()
         self.owner.state.vcam_bg_path = ""
         self.owner._bg_cache = {"path": "", "img": None}
-        self._update_vcam_bg_label()
+        self._remap_background(old, None)
         if self.owner.chroma.persist:
             self.owner.save_config()
 
-    def _redetect_vcam_circle(self, silent=True):
-        if self.owner is None:
-            return
-        bg = self.owner._load_vcam_bg()
-        if bg is None:
-            if not silent:
-                QMessageBox.information(self, "Нет фона", "Сначала загрузите фоновую картинку.")
-            return
-        result = self.owner.detect_white_circle(bg)
-        if result is None:
-            if not silent:
-                QMessageBox.information(self, "Круг не найден", "Круг не найден автоматически. Установите X/Y/R вручную.")
-            h, w = bg.shape[:2]
-            cx, cy, cr = w // 2, h // 2, min(w, h) // 4
-        else:
-            cx, cy, cr = result
-        self.owner.state.vcam_circle_x = int(cx)
-        self.owner.state.vcam_circle_y = int(cy)
-        self.owner.state.vcam_circle_r = int(cr)
-        h, w = bg.shape[:2]
-        self.vcam_cx_spin.setRange(0, max(1, w))
-        self.vcam_cy_spin.setRange(0, max(1, h))
-        r_max = max(1, min(w, h) // 2)
-        self.vcam_cr_spin.setRange(1, r_max)
-        self.vcam_cr_sld.setRange(1, r_max)
-        for sp, val in ((self.vcam_cx_spin, cx), (self.vcam_cy_spin, cy),
-                        (self.vcam_cr_spin, cr), (self.vcam_cr_sld, cr)):
-            sp.blockSignals(True)
-            sp.setValue(int(clamp(val, sp.minimum(), sp.maximum())))
-            sp.blockSignals(False)
-        if self.owner.chroma.persist:
-            self.owner.save_config()
 
-    # ------------------------------------------------------------------
-    # Preview helpers / crop mouse
-    # ------------------------------------------------------------------
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key_Escape and (self._pick_target is not None or self._crop_dragging):
+            self._pick_target = None
+            self._crop_dragging = False
+            self._crop_start_pt = self._crop_end_pt = None
+            return
+        super().keyPressEvent(event)
+
     def eventFilter(self, obj, ev):
         if obj is self.preview_label:
             t = ev.type()
             if t == QtCore.QEvent.MouseButtonPress:
+                if ev.button() == Qt.RightButton and self._pick_target is not None:
+                    self._pick_target = None
+                    return True
+                if self._pick_target is None and self.settings_tabs.currentIndex() != 1:
+                    return False
                 if ev.button() == Qt.RightButton:
                     self._reset_crop()
                     return True
@@ -3908,6 +3714,7 @@ class ChromaDialog(QDialog):
                 self._crop_dragging = False
                 self._crop_end_pt = ev.pos()
                 self._apply_crop_from_drag()
+                self._crop_start_pt = self._crop_end_pt = None
                 return True
         return super().eventFilter(obj, ev)
 
@@ -3982,6 +3789,7 @@ class ChromaDialog(QDialog):
             self.owner._last_live_pick_time = 0.0
         self._refresh_slot_visual(idx)
         self._pick_target = None
+        self._active_pick = idx
         if self.owner is not None and self.chroma.persist:
             self.owner.save_config()
 
@@ -3996,7 +3804,12 @@ class ChromaDialog(QDialog):
             return
         h, w = frame.shape[:2]
         scale, ox, oy, _dw, _dh = self._preview_fit(frame)
+        rect = rect.intersected(QtCore.QRect(ox, oy, _dw, _dh))
+        if min(rect.width(), rect.height()) < 8:
+            return
         x, y, rw, rh = self._preview_rect_to_frame_rect(rect, w, h, scale, ox, oy)
+        if min(rw, rh) < 8:
+            return
         self.owner.crop.rect = [x, y, rw, rh]
         if hasattr(self.owner, "set_crop_mode"):
             self.owner.set_crop_mode("manual")
@@ -4006,6 +3819,7 @@ class ChromaDialog(QDialog):
         self._update_crop_label()
         if self.owner.chroma.persist:
             self.owner.save_config()
+        self._crop_start_pt = self._crop_end_pt = None
 
     def _render_all_previews(self):
         self._render_main_preview()
@@ -4013,6 +3827,7 @@ class ChromaDialog(QDialog):
         self._render_vcam_preview()
         self._update_camera_status()
         self._update_vcam_status()
+        self._update_crop_label()
 
     def _preview_qcolor(self, name: str, default: str) -> QtGui.QColor:
         return QtGui.QColor(_style_token(f"preview-{name}", default))
@@ -4039,6 +3854,10 @@ class ChromaDialog(QDialog):
         scale, ox, oy, dw, dh = self._preview_fit(frame)
         preview_mirror = self._preview_is_mirrored()
         display_frame = cv2.flip(frame, 1) if preview_mirror else frame
+        if self._preview_mode in ("mask", "result") and w > 720:
+            w, h = 720, max(1, round(h*720/w))
+            frame = cv2.resize(frame, (w,h), interpolation=cv2.INTER_AREA)
+            display_frame = cv2.flip(frame, 1) if preview_mirror else frame
         if self._preview_mode == "mask":
             alpha = self._build_alpha_safe(frame)
             if preview_mirror:
@@ -4048,7 +3867,7 @@ class ChromaDialog(QDialog):
             qimg = QImage(rgb.data, w, h, w * 3, QImage.Format_RGB888).copy()
             pix = QPixmap.fromImage(qimg).scaled(dw, dh, Qt.KeepAspectRatio, Qt.SmoothTransformation)
         elif self._preview_mode == "result":
-            alpha = self._build_alpha_safe(frame)
+            alpha = self._build_alpha_safe(frame) if self.chroma.enabled else np.full((h,w),255,np.uint8)
             if preview_mirror:
                 alpha = cv2.flip(alpha, 1)
             rgb = cv2.cvtColor(display_frame, cv2.COLOR_BGR2RGB)
@@ -4066,6 +3885,7 @@ class ChromaDialog(QDialog):
             qimg = QImage(rgb.data, w, h, w * 3, QImage.Format_RGB888).copy()
             pix = QPixmap.fromImage(qimg).scaled(dw, dh, Qt.KeepAspectRatio, Qt.SmoothTransformation)
 
+        h, w = self.get_frame().shape[:2]
         canvas = QPixmap(ls)
         canvas.fill(QtGui.QColor("#0b121a"))
         p = QPainter(canvas)
@@ -4131,14 +3951,6 @@ class ChromaDialog(QDialog):
                 p.drawRect(self._frame_rect_to_preview(x, y, rw, rh, w, scale, ox, oy))
 
             if mode == "dynamic" and circle is not None:
-                p.setRenderHint(QPainter.Antialiasing, True)
-                r = float(circle.diameter) / 2.0
-                rect = self._frame_rect_to_preview(circle.cx - r, circle.cy - r,
-                                                   circle.diameter, circle.diameter,
-                                                   w, scale, ox, oy)
-                p.setPen(self._preview_pen("composition-circle", "#ffd166", Qt.DashLine))
-                p.setBrush(Qt.NoBrush)
-                p.drawEllipse(rect)
                 cfg = self.owner.dynamic_crop
                 zone = float(circle.diameter) * clamp(float(getattr(cfg, "center_dead_zone", DEFAULT_DYNAMIC_CENTER_DEAD_ZONE)), 0.0, 0.30)
                 if zone > 0:
@@ -4150,7 +3962,7 @@ class ChromaDialog(QDialog):
                     p.setPen(self._preview_pen("inactive-crop", "#68727e", Qt.DotLine, multiplier=0.8))
                     p.drawRect(zr)
 
-            if mode == "dynamic" and face is not None:
+            if mode == "dynamic" and face is not None and runtime.face_found:
                 p.setPen(self._preview_pen("face-capture", "#2ea8ff"))
                 p.setBrush(Qt.NoBrush)
                 p.drawRect(self._frame_rect_to_preview(face.x, face.y, face.w, face.h, w, scale, ox, oy))
@@ -4163,6 +3975,9 @@ class ChromaDialog(QDialog):
                 p.setBrush(Qt.NoBrush)
                 p.drawRect(rect)
 
+        if self.owner and self.owner.ptz.show_debug:
+            p.setPen(QtGui.QColor("#4cc2ff"))
+            p.drawText(12, 20, self.ptz_status_lbl.text())
         # Центральная цель
         p.setPen(self._preview_pen("crosshair", "#dce6f0"))
         cx, cy = ls.width() // 2, ls.height() // 2
@@ -4179,6 +3994,10 @@ class ChromaDialog(QDialog):
             if mode == "dynamic":
                 runtime = getattr(self.owner, "_dynamic_crop_runtime", None)
                 active_rect = getattr(runtime, "crop_rect", None)
+                circle = getattr(runtime, "circle", None)
+                if circle and frame_w:
+                    r = circle.diameter / 2
+                    return self._frame_rect_to_preview(circle.cx-r, circle.cy-r, 2*r, 2*r, frame_w, scale, ox, oy)
             elif mode == "manual":
                 active_rect = getattr(self.owner.crop, "rect", None)
         if active_rect:
@@ -4205,11 +4024,7 @@ class ChromaDialog(QDialog):
         self._put_rgb_to_label(rgb, self.vignette_preview_lbl)
 
     def _render_vcam_preview(self):
-        if self.owner is not None and not bool(getattr(self.owner.state, "vcam_enabled", False)):
-            self.vcam_preview_lbl.clear()
-            self.vcam_preview_lbl.setText("Виртуальная камера выключена")
-            self.vcam_preview_lbl.setEnabled(False)
-            return
+        self.vcam_preview_lbl.setToolTip("Локальный предпросмотр. Состояние передачи указано внизу.")
         self.vcam_preview_lbl.setEnabled(True)
         frame = self.get_frame()
         if frame is None or self.owner is None:
@@ -4221,8 +4036,15 @@ class ChromaDialog(QDialog):
         if saved_w <= 0 or saved_h <= 0:
             owner.vcam_h, owner.vcam_w = src.shape[:2]
         try:
-            rgb = owner._last_vcam_rgb
+            rgb = owner._last_vcam_rgb if owner.state.vcam_enabled else None
             if rgb is None:
+                if owner.state.vcam_passthrough_native or not owner.vcam_res_override:
+                    owner.vcam_h, owner.vcam_w = src.shape[:2]
+                else:
+                    owner.vcam_w, owner.vcam_h = owner.vcam_res_override
+                if not owner.state.vcam_enabled:
+                    ratio = min(1.0, 480/max(owner.vcam_w,owner.vcam_h))
+                    owner.vcam_w, owner.vcam_h = max(1, round(owner.vcam_w*ratio)), max(1, round(owner.vcam_h*ratio))
                 rgb = owner._compose_vcam_frame(src)
         except Exception as e:
             _log_exc("integrated vcam preview", e)
@@ -4325,7 +4147,13 @@ class HotkeysDialog(QDialog):
             grid.addWidget(lbl, row, 0)
             grid.addWidget(ed,  row, 1)
             self._editors[hid] = ed
-        root.addLayout(grid)
+        page = QWidget()
+        page.setLayout(grid)
+        scroll = QtWidgets.QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setWidget(page)
+        root.addWidget(scroll, 1)
+        self.resize(620, min(720, QApplication.primaryScreen().availableGeometry().height()-80))
 
         # Подсказка о статусе валидации
         self.status_lbl = QLabel("")
@@ -4372,6 +4200,10 @@ class HotkeysDialog(QDialog):
             else:
                 ed.setStyleSheet("")
 
+        if any(seq in seen for seq in ("F11","Esc")):
+            self.status_lbl.setText("F11 и Esc заняты окном просмотра камеры.")
+            self.save_btn.setEnabled(False)
+            return
         if bad_hids:
             self.status_lbl.setText(
                 f"Конфликт: одна и та же комбинация назначена нескольким "
@@ -4418,695 +4250,11 @@ def _apply_telemost_settings(owner):
     state.vcam_vignette_scale = 100
     state.vcam_circle_overlay = True
     state.vcam_passthrough_native = False
-    state.vcam_mirror = False
+    owner.set_vcam_mirror(False)
     state.vcam_avatar_bg_color = "#242429"
 
 
-class VCamSettingsDialog(QDialog):
-    """Диалог настроек виртуальной камеры (v17).
 
-    Содержит:
-      • Чекбокс «Включена», «Отразить зеркально».
-      • Ползунок «Масштаб лица» 50–200%.
-      • Радиокнопки выбора режима композиции:
-          – Без фона (passthrough);
-          – Простая подкладка фона;
-          – Лицо в круг (имитация аватарки видеосервиса).
-      • Кнопка «Загрузить фон…» — открывает QFileDialog,
-        запоминает абсолютный путь, при выборе автоматически
-        пытается обнаружить белый круг (HoughCircles).
-      • Кнопка «Для Телемоста» — создаёт и подставляет встроенный
-        фон-подложку с кругом, сразу выставляя координаты круга.
-      • Поля X / Y / Радиус для ручной правки положения круга.
-      • Превью результата (живое, обновляется по таймеру).
-    """
-
-    def __init__(self, parent, owner):
-        super().__init__(parent)
-        self.setWindowTitle("Виртуальная камера")
-        self.setWindowFlags(self.windowFlags() | Qt.WindowStaysOnTopHint)
-        self.setModal(False)
-        self.setStyleSheet(STYLE_QSS)
-        self.owner = owner
-
-        # ----- Виджеты -----
-        self.enabled_chk = QCheckBox("Включена")
-        f = self.enabled_chk.font(); f.setBold(True)
-        self.enabled_chk.setFont(f)
-        self.mirror_chk  = QCheckBox("Отразить зеркально")
-        # v13.3: «голый» режим — отдавать в vcam кадр 1:1 как с
-        # физической камеры, в её нативном разрешении, без обработки.
-        # При включении vcam пере-стартует.
-        self.native_chk  = QCheckBox(
-            "Отдавать как с физической камеры (без обработки)")
-        # Круглая виньетка поверх кадра vcam — имитирует круглое окно
-        # в самой виртуальной камере. Нужно когда хочется чтобы Телемост
-        # и другие сервисы видели именно круг (а не квадратный кадр
-        # с прозрачными зонами от кеинга).
-        self.circle_overlay_chk = QCheckBox(
-            "Обводить круглой виньеткой (как в окне)")
-
-        self.scale_sld   = QSlider(Qt.Horizontal); self.scale_sld.setRange(50, 200)
-        self.scale_lbl   = QLabel("Масштаб лица: 100%")
-        self.vignette_size_sld = QSlider(Qt.Horizontal); self.vignette_size_sld.setRange(50, 100)
-        self.vignette_size_lbl = QLabel("Размер виньетки: 100%")
-
-        self.mode_off_rb     = QtWidgets.QRadioButton("Без фона")
-        self.mode_bg_rb      = QtWidgets.QRadioButton("Простая подкладка фона")
-        self.mode_circle_rb  = QtWidgets.QRadioButton("Лицо в круг (как в Телемост)")
-        mode_grp = QtWidgets.QButtonGroup(self)
-        for rb in (self.mode_off_rb, self.mode_bg_rb, self.mode_circle_rb):
-            mode_grp.addButton(rb)
-
-        self.bg_path_lbl = QLabel("Фон: не выбран")
-        self.bg_path_lbl.setStyleSheet("color:#bbb;")
-        self.bg_path_lbl.setWordWrap(True)
-        self.bg_load_btn = QPushButton("Загрузить фон…")
-        self.bg_telemost_btn = QPushButton("Для Телемоста")
-        self.bg_clear_btn= QPushButton("Сброс")
-
-        self.auto_chk    = QCheckBox("Авто-детект круга при загрузке")
-        self.cx_spin     = QSpinBox(); self.cx_spin.setRange(0, 9999)
-        self.cy_spin     = QSpinBox(); self.cy_spin.setRange(0, 9999)
-        self.cr_spin     = QSpinBox(); self.cr_spin.setRange(1, 9999)
-        self.redetect_btn= QPushButton("Найти круг повторно")
-
-        self.preview_lbl = QLabel(self)
-        self.preview_lbl.setMinimumSize(360, 200)
-        self.preview_lbl.setAlignment(Qt.AlignCenter)
-        self.preview_lbl.setStyleSheet("background:#0a0a0a; border:1px solid #444;")
-
-        self.status_lbl  = QLabel("")
-        self.status_lbl.setStyleSheet("color:#bbb;")
-        self.status_lbl.setWordWrap(True)
-
-        self.close_btn   = QPushButton("Закрыть")
-        self.close_btn.setDefault(True)
-
-        # ----- Компоновка -----
-        root = QVBoxLayout(self)
-        root.setContentsMargins(14, 12, 14, 10)
-        root.setSpacing(8)
-
-        # Шапка: чекбоксы вкл/зеркало
-        top = QHBoxLayout()
-        top.addWidget(self.enabled_chk); top.addSpacing(20)
-        top.addWidget(self.mirror_chk);  top.addStretch(1)
-        root.addLayout(top)
-
-        # v13.3: «голый» режим — самый верх, потому что он отключает
-        # все остальные настройки ниже.
-        root.addWidget(self.native_chk)
-        # Круглая виньетка
-        root.addWidget(self.circle_overlay_chk)
-
-        # Превью
-        prev_box = QGroupBox("Превью")
-        pv = QVBoxLayout(prev_box)
-        pv.addWidget(self.preview_lbl)
-        root.addWidget(prev_box)
-
-        # Кадр
-        frame_box = QGroupBox("Кадр виртуальной камеры")
-        fl = QGridLayout(frame_box)
-        fl.addWidget(self.scale_lbl, 0, 0)
-        fl.addWidget(self.scale_sld, 0, 1, 1, 3)
-        fl.addWidget(self.vignette_size_lbl, 1, 0)
-        fl.addWidget(self.vignette_size_sld, 1, 1, 1, 3)
-        root.addWidget(frame_box)
-
-        # Режим
-        mode_box = QGroupBox("Режим")
-        ml = QVBoxLayout(mode_box)
-        ml.addWidget(self.mode_off_rb)
-        ml.addWidget(self.mode_bg_rb)
-        ml.addWidget(self.mode_circle_rb)
-        root.addWidget(mode_box)
-
-        # Фон
-        bg_box = QGroupBox("Фон")
-        bl = QGridLayout(bg_box)
-        row = 0
-        bl.addWidget(self.bg_load_btn,      row, 0)
-        bl.addWidget(self.bg_telemost_btn, row, 1)
-        bl.addWidget(self.bg_clear_btn,     row, 2)
-        bl.addWidget(self.bg_path_lbl,      row, 3, 1, 3)
-        row += 1
-        bl.addWidget(self.auto_chk,     row, 0, 1, 6); row += 1
-        bl.addWidget(QLabel("Круг X"),  row, 0); bl.addWidget(self.cx_spin, row, 1)
-        bl.addWidget(QLabel("Y"),       row, 2); bl.addWidget(self.cy_spin, row, 3)
-        bl.addWidget(QLabel("R"),       row, 4); bl.addWidget(self.cr_spin, row, 5)
-        row += 1
-        bl.addWidget(self.redetect_btn, row, 0, 1, 6)
-        root.addWidget(bg_box)
-
-        root.addWidget(self.status_lbl)
-
-        # Кнопка
-        btn_row = QHBoxLayout()
-        btn_row.addStretch(1)
-        btn_row.addWidget(self.close_btn)
-        root.addLayout(btn_row)
-
-        # ----- Сигналы -----
-        self.enabled_chk.toggled.connect(self._on_enabled)
-        self.mirror_chk.toggled.connect(self._on_mirror)
-        self.native_chk.toggled.connect(self._on_native)
-        self.circle_overlay_chk.toggled.connect(self._on_circle_overlay)
-        self.scale_sld.valueChanged.connect(self._on_scale)
-        self.vignette_size_sld.valueChanged.connect(self._on_vignette_size)
-        self.mode_off_rb.toggled.connect(
-            lambda v: v and self._set_mode("passthrough"))
-        self.mode_bg_rb.toggled.connect(
-            lambda v: v and self._set_mode("background"))
-        self.mode_circle_rb.toggled.connect(
-            lambda v: v and self._set_mode("circle"))
-        self.bg_load_btn.clicked.connect(self._on_load_bg)
-        self.bg_telemost_btn.clicked.connect(self._on_telemost_bg)
-        self.bg_clear_btn.clicked.connect(self._on_clear_bg)
-        self.auto_chk.toggled.connect(
-            lambda v: setattr(self.owner.state, "vcam_circle_auto", bool(v)))
-        self.cx_spin.valueChanged.connect(
-            lambda v: setattr(self.owner.state, "vcam_circle_x", int(v)))
-        self.cy_spin.valueChanged.connect(
-            lambda v: setattr(self.owner.state, "vcam_circle_y", int(v)))
-        self.cr_spin.valueChanged.connect(
-            lambda v: setattr(self.owner.state, "vcam_circle_r", int(v)))
-        self.redetect_btn.clicked.connect(self._redetect_circle)
-        self.close_btn.clicked.connect(self.close)
-
-        self._load_from_owner()
-
-        # Превью обновляется ~10 fps — важна не плавность, а отзывчивость
-        self._timer = QTimer(self)
-        self._timer.timeout.connect(self._render_preview)
-        self._timer.start(100)
-
-    # ==================================================================
-    # Загрузка из модели
-    # ==================================================================
-    def _load_from_owner(self):
-        st = self.owner.state
-        for w, val in ((self.enabled_chk,        st.vcam_enabled),
-                        (self.mirror_chk,         st.vcam_mirror),
-                        (self.native_chk,         st.vcam_passthrough_native),
-                        (self.circle_overlay_chk, st.vcam_circle_overlay)):
-            w.blockSignals(True); w.setChecked(bool(val)); w.blockSignals(False)
-        self._update_native_dependents()
-        self.scale_sld.blockSignals(True)
-        self.scale_sld.setValue(int(clamp(st.vcam_scale, 50, 200)))
-        self.scale_sld.blockSignals(False)
-        self.vignette_size_sld.blockSignals(True)
-        self.vignette_size_sld.setValue(int(clamp(
-            getattr(st, "vcam_vignette_scale", 100), 50, 100)))
-        self.vignette_size_sld.blockSignals(False)
-        self._update_scale_label()
-        self._update_vignette_size_label()
-        # Режим
-        rb = {"passthrough": self.mode_off_rb,
-              "background":  self.mode_bg_rb,
-              "circle":      self.mode_circle_rb}.get(
-                  st.vcam_mode, self.mode_off_rb)
-        rb.blockSignals(True); rb.setChecked(True); rb.blockSignals(False)
-        # Фон
-        self._update_bg_label()
-        for w in (self.auto_chk, self.cx_spin, self.cy_spin, self.cr_spin):
-            w.blockSignals(True)
-        self.auto_chk.setChecked(bool(st.vcam_circle_auto))
-        self.cx_spin.setValue(int(st.vcam_circle_x))
-        self.cy_spin.setValue(int(st.vcam_circle_y))
-        self.cr_spin.setValue(int(st.vcam_circle_r) if st.vcam_circle_r > 0 else 1)
-        for w in (self.auto_chk, self.cx_spin, self.cy_spin, self.cr_spin):
-            w.blockSignals(False)
-        # Статус
-        if not HAVE_PYVIRTUALCAM:
-            self.status_lbl.setText(
-                "Модуль pyvirtualcam не установлен — отправка в виртуальную "
-                "камеру недоступна. Установите: pip install pyvirtualcam")
-            self.enabled_chk.setEnabled(False)
-        else:
-            self.status_lbl.setText("")
-
-    def _update_scale_label(self):
-        self.scale_lbl.setText(f"Масштаб лица: {self.scale_sld.value()}%")
-
-    def _update_vignette_size_label(self):
-        self.vignette_size_lbl.setText(
-            f"Размер виньетки: {self.vignette_size_sld.value()}%")
-
-    def _update_bg_label(self):
-        path = self.owner.state.vcam_bg_path or ""
-        if not path:
-            self.bg_path_lbl.setText("Фон: не выбран")
-        elif not os.path.exists(path):
-            self.bg_path_lbl.setText(f"Фон: ⚠ файл не найден\n{path}")
-            self.bg_path_lbl.setStyleSheet("color:#f88;")
-        else:
-            base = os.path.basename(path)
-            self.bg_path_lbl.setText(f"Фон: {base}")
-            self.bg_path_lbl.setStyleSheet("color:#bbb;")
-
-    # ==================================================================
-    # Обработчики
-    # ==================================================================
-    def _on_enabled(self, v: bool):
-        if hasattr(self.owner, "set_vcam_enabled"):
-            self.owner.set_vcam_enabled(bool(v))
-        if self.enabled_chk.isChecked() != self.owner.state.vcam_enabled:
-            self.enabled_chk.blockSignals(True)
-            self.enabled_chk.setChecked(self.owner.state.vcam_enabled)
-            self.enabled_chk.blockSignals(False)
-
-    def _on_mirror(self, v: bool):
-        if hasattr(self.owner, "set_vcam_mirror"):
-            self.owner.set_vcam_mirror(bool(v))
-
-    def _on_circle_overlay(self, v: bool):
-        self.owner.state.vcam_circle_overlay = bool(v)
-        if self.owner.chroma.persist:
-            self.owner.save_config()
-
-    def _on_native(self, v: bool):
-        """v13.3: переключение «как с физической камеры».
-        Если vcam сейчас работает — пере-стартуем её, чтобы
-        pyvirtualcam подхватил новый размер кадра."""
-        v = bool(v)
-        self.owner.state.vcam_passthrough_native = v
-        self._update_native_dependents()
-        # Пере-старт vcam если она запущена — pyvirtualcam.Camera
-        # не умеет менять width/height на лету.
-        if self.owner.state.vcam_enabled and self.owner.vcam is not None:
-            try:
-                self.owner._stop_vcam()
-                self.owner._start_vcam()
-            except Exception:
-                pass
-        if self.owner.chroma.persist:
-            self.owner.save_config()
-
-    def _update_native_dependents(self):
-        """В режиме native все остальные настройки vcam теряют смысл
-        (они обрабатывают кадр, а в native обработки нет). Делаем их
-        неактивными, чтобы пользователь видел причинно-следственную
-        связь."""
-        active = not self.native_chk.isChecked()
-        for w in (self.scale_sld, self.scale_lbl,
-                  self.vignette_size_sld, self.vignette_size_lbl,
-                  self.mode_off_rb, self.mode_bg_rb, self.mode_circle_rb,
-                  self.bg_load_btn, self.bg_telemost_btn, self.bg_clear_btn,
-                  self.auto_chk, self.cx_spin, self.cy_spin, self.cr_spin,
-                  self.redetect_btn, self.circle_overlay_chk):
-            w.setEnabled(active)
-
-    def _on_scale(self, v: int):
-        self.owner.state.vcam_scale = int(v)
-        self._update_scale_label()
-        if self.owner.chroma.persist:
-            self.owner.save_config()
-
-    def _on_vignette_size(self, v: int):
-        self.owner.state.vcam_vignette_scale = int(clamp(v, 50, 100))
-        self._update_vignette_size_label()
-        try:
-            self.owner._circle_mask_cache.clear()
-        except Exception:
-            pass
-        if self.owner.chroma.persist:
-            self.owner.save_config()
-
-    def _set_mode(self, mode: str):
-        self.owner.state.vcam_mode = mode
-        if self.owner.chroma.persist:
-            self.owner.save_config()
-
-    def _on_load_bg(self):
-        # Стартовая директория — папка предыдущего фона, если был
-        start = ""
-        prev = self.owner.state.vcam_bg_path
-        if prev and os.path.isdir(os.path.dirname(prev)):
-            start = os.path.dirname(prev)
-        path, _ = QFileDialog.getOpenFileName(
-            self, "Выберите фон",
-            start,
-            "Изображения (*.png *.jpg *.jpeg *.bmp *.webp)")
-        if not path:
-            return
-        # Сохраняем абсолютный путь
-        self.owner.state.vcam_bg_path = os.path.abspath(path)
-        # Сбрасываем кэш фона у владельца, чтобы _load_vcam_bg перечитал
-        self.owner._bg_cache = {"path": "", "img": None}
-        self._update_bg_label()
-        # Авто-детект круга, если включён
-        if self.owner.state.vcam_circle_auto:
-            self._redetect_circle(silent=False)
-        if self.owner.chroma.persist:
-            self.owner.save_config()
-
-    @staticmethod
-    def _build_telemost_svg() -> str:
-        """Встроенный SVG-фон для режима «как в Телемост»."""
-        W, H = 855, 511
-        CX, CY = 422, 240
-        R = 150
-        return f"""<?xml version="1.0" encoding="UTF-8"?>
-<svg width="{W}" height="{H}" viewBox="0 0 {W} {H}"
-     xmlns="http://www.w3.org/2000/svg">
-
-  <defs>
-    <radialGradient id="bgGrad" cx="50%" cy="45%" r="75%">
-      <stop offset="0%" stop-color="#26262b"/>
-      <stop offset="70%" stop-color="#222329"/>
-      <stop offset="100%" stop-color="#202128"/>
-    </radialGradient>
-
-    <radialGradient id="circleGrad" cx="50%" cy="42%" r="62%">
-      <stop offset="0%" stop-color="#f0f0f0"/>
-      <stop offset="45%" stop-color="#e8e8e8"/>
-      <stop offset="78%" stop-color="#dddddd"/>
-      <stop offset="100%" stop-color="#d4d4d4"/>
-    </radialGradient>
-
-    <filter id="softBlur" x="-20%" y="-20%" width="140%" height="140%">
-      <feGaussianBlur stdDeviation="18"/>
-    </filter>
-
-    <filter id="grain" x="-10%" y="-10%" width="120%" height="120%">
-      <feTurbulence type="fractalNoise"
-                    baseFrequency="0.018"
-                    numOctaves="3"
-                    seed="8"
-                    result="noise"/>
-      <feColorMatrix type="matrix"
-        values="
-          0.18 0    0    0 0.82
-          0    0.18 0    0 0.82
-          0    0    0.18 0 0.82
-          0    0    0    0.18 0"/>
-      <feBlend mode="multiply" in2="SourceGraphic"/>
-    </filter>
-
-    <clipPath id="circleClip">
-      <circle cx="{CX}" cy="{CY}" r="{R}"/>
-    </clipPath>
-  </defs>
-
-  <rect x="0" y="0" width="{W}" height="{H}" fill="url(#bgGrad)"/>
-
-  <circle cx="{CX}" cy="{CY}" r="{R}"
-          fill="url(#circleGrad)"
-          filter="url(#grain)"/>
-
-  <g clip-path="url(#circleClip)" filter="url(#softBlur)">
-    <ellipse cx="{CX - 58}" cy="{CY + 25}" rx="50" ry="85"
-             fill="#cfcfcf" opacity="0.18"/>
-
-    <ellipse cx="{CX + 70}" cy="{CY - 10}" rx="65" ry="90"
-             fill="#ffffff" opacity="0.20"/>
-
-    <ellipse cx="{CX - 12}" cy="{CY - 62}" rx="115" ry="60"
-             fill="#ffffff" opacity="0.16"/>
-
-    <ellipse cx="{CX + 28}" cy="{CY + 72}" rx="110" ry="42"
-             fill="#c9c9c9" opacity="0.13"/>
-  </g>
-
-  <circle cx="{CX}" cy="{CY}" r="{R}"
-          fill="none"
-          stroke="#d8d8d8"
-          stroke-width="1"
-          opacity="0.35"/>
-
-</svg>
-"""
-
-    def _ensure_telemost_bg_png(self) -> str:
-        """Создаёт PNG-фон для Телемоста в папке данных и возвращает путь."""
-        if not HAVE_QTSVG or QSvgRenderer is None:
-            raise RuntimeError(
-                "Модуль PyQt5.QtSvg недоступен. Нужен для генерации встроенного фона.")
-
-        out_dir = Path(_data_dir()) / "vcam_backgrounds"
-        out_dir.mkdir(parents=True, exist_ok=True)
-        out_path = out_dir / "telemost_clean_circle.png"
-
-        svg = self._build_telemost_svg().encode("utf-8")
-        renderer = QSvgRenderer(QtCore.QByteArray(svg))
-        if not renderer.isValid():
-            raise RuntimeError("Не удалось инициализировать SVG для фона Телемоста.")
-
-        image = QImage(855, 511, QImage.Format_ARGB32)
-        image.fill(Qt.transparent)
-        painter = QPainter(image)
-        painter.setRenderHint(QPainter.Antialiasing, True)
-        painter.setRenderHint(QPainter.SmoothPixmapTransform, True)
-        renderer.render(painter)
-        painter.end()
-
-        if not image.save(str(out_path), "PNG"):
-            raise RuntimeError(f"Не удалось сохранить PNG-фон: {out_path}")
-
-        return str(out_path)
-
-    def _on_telemost_bg(self):
-        """Подставляет встроенный фон «Для Телемоста»."""
-        _apply_telemost_settings(self.owner)
-        self._update_bg_label()
-        self.cx_spin.setRange(0, 855)
-        self.cy_spin.setRange(0, 511)
-        self.cr_spin.setRange(1, min(855, 511) // 2)
-        for sp, val in ((self.cx_spin, 427), (self.cy_spin, 241), (self.cr_spin, 147)):
-            sp.blockSignals(True)
-            sp.setValue(val)
-            sp.blockSignals(False)
-
-        self.mode_circle_rb.blockSignals(True)
-        self.mode_circle_rb.setChecked(True)
-        self.mode_circle_rb.blockSignals(False)
-
-        for w, val in ((self.mirror_chk, False),
-                       (self.native_chk, False),
-                       (self.circle_overlay_chk, True)):
-            w.blockSignals(True)
-            w.setChecked(val)
-            w.blockSignals(False)
-        for sld, val in ((self.scale_sld, self.owner.state.vcam_scale),
-                         (self.vignette_size_sld, 100)):
-            sld.blockSignals(True)
-            sld.setValue(val)
-            sld.blockSignals(False)
-        self._update_scale_label()
-        self._update_vignette_size_label()
-        self._update_native_dependents()
-
-        if self.owner.chroma.persist:
-            self.owner.save_config()
-
-    def _on_clear_bg(self):
-        self.owner.state.vcam_bg_path = ""
-        self.owner._bg_cache = {"path": "", "img": None}
-        self._update_bg_label()
-        if self.owner.chroma.persist:
-            self.owner.save_config()
-
-    def _redetect_circle(self, silent=True):
-        bg = self.owner._load_vcam_bg()
-        if bg is None:
-            if not silent:
-                QMessageBox.information(self, "Нет фона",
-                                         "Сначала загрузите фоновую картинку.")
-            return
-        result = self.owner.detect_white_circle(bg)
-        if result is None:
-            if not silent:
-                QMessageBox.information(
-                    self, "Круг не найден",
-                    "Не удалось автоматически найти белый круг на фоне.\n"
-                    "Установите параметры (X, Y, Радиус) вручную.")
-            # Поставим круг в центр фона как стартовую позицию
-            h, w = bg.shape[:2]
-            cx, cy, cr = w // 2, h // 2, min(w, h) // 4
-        else:
-            cx, cy, cr = result
-            _logger.info("vcam: круг детектирован: (%d,%d) r=%d", cx, cy, cr)
-        self.owner.state.vcam_circle_x = cx
-        self.owner.state.vcam_circle_y = cy
-        self.owner.state.vcam_circle_r = cr
-        # Подгоняем диапазон спинбоксов под фон
-        h, w = bg.shape[:2]
-        self.cx_spin.setRange(0, max(1, w))
-        self.cy_spin.setRange(0, max(1, h))
-        self.cr_spin.setRange(1, max(1, min(w, h) // 2))
-        for sp, val in ((self.cx_spin, cx), (self.cy_spin, cy), (self.cr_spin, cr)):
-            sp.blockSignals(True); sp.setValue(int(val)); sp.blockSignals(False)
-        if self.owner.chroma.persist:
-            self.owner.save_config()
-
-    # ==================================================================
-    # Превью
-    # ==================================================================
-    def _render_preview(self):
-        # Если диалог стал невидим (свернули в трей и закрыли) — не считаем
-        if not self.isVisible():
-            return
-        get_frame = getattr(self.owner, "get_last_frame", None)
-        frame = get_frame() if get_frame else None
-        if frame is None:
-            self.preview_lbl.setText("Нет кадра")
-            return
-        # Используем тот же _compose_vcam_frame, что и реальная vcam.
-        # На этапе настройки vcam ещё может быть не запущена — нужно
-        # принудительно обеспечить размер. Подставим временно размер
-        # под исходник, если vcam_w/h ещё не задан.
-        owner = self.owner
-        saved_w, saved_h = owner.vcam_w, owner.vcam_h
-        if saved_w <= 0 or saved_h <= 0:
-            owner.vcam_h, owner.vcam_w = frame.shape[:2]
-        try:
-            rgb = owner._last_vcam_rgb
-            if rgb is None:
-                rgb = owner._compose_vcam_frame(frame)
-        except Exception as e:
-            _log_exc("vcam preview", e)
-            rgb = None
-        finally:
-            owner.vcam_w, owner.vcam_h = saved_w, saved_h
-        if rgb is None:
-            self.preview_lbl.setText("—")
-            return
-        h, w = rgb.shape[:2]
-        qimg = QImage(rgb.data, w, h, w * 3, QImage.Format_RGB888).copy()
-        ls = self.preview_lbl.size()
-        pix = QPixmap.fromImage(qimg).scaled(
-            ls, Qt.KeepAspectRatio, Qt.SmoothTransformation)
-        self.preview_lbl.setPixmap(pix)
-
-# ---------------------------------------------------------------------------
-class CropDialog(QDialog):
-    def __init__(self, parent, get_frame_callable, initial_rect=None, owner=None):
-        super().__init__(parent)
-        self.setWindowTitle("Кроп")
-        self.setWindowFlags(self.windowFlags() | Qt.WindowStaysOnTopHint)
-        self.setStyleSheet(STYLE_QSS)
-        self.get_frame    = get_frame_callable
-        self.initial_rect = initial_rect
-        self.owner        = owner
-        self.frame_cache  = None
-        self.dragging = False
-        self.start_pt = None
-        self.end_pt   = None
-
-        # Чекбокс «Включён» — переехал из контекстного меню. Управляет
-        # owner.set_crop_enabled, как и пункт меню в старых версиях.
-        self.enabled_chk = QCheckBox("Кроп включён")
-        font = self.enabled_chk.font(); font.setBold(True)
-        self.enabled_chk.setFont(font)
-        if owner is not None:
-            self.enabled_chk.setChecked(bool(owner.crop.enabled))
-            self.enabled_chk.toggled.connect(self._on_enabled)
-
-        self.preview = QLabel(self)
-        self.preview.setMinimumSize(640, 360)
-        self.preview.setAlignment(Qt.AlignCenter)
-        self.preview.setStyleSheet("background:#111; border:1px solid #444;")
-
-        btn_apply  = QPushButton("Применить")
-        btn_reset  = QPushButton("Сброс выделения")
-        btn_cancel = QPushButton("Отмена")
-        btn_apply.clicked.connect(self.accept)
-        btn_cancel.clicked.connect(self.reject)
-        btn_reset.clicked.connect(self._reset)
-
-        row = QHBoxLayout()
-        row.addWidget(btn_apply); row.addWidget(btn_reset); row.addWidget(btn_cancel)
-
-        lay = QVBoxLayout(self)
-        lay.addWidget(self.enabled_chk)
-        lay.addWidget(self.preview)
-        lay.addWidget(QLabel("ЛКМ — тянуть прямоугольник; ПКМ — сброс; Enter — применить"))
-        lay.addLayout(row)
-
-        self.preview.installEventFilter(self)
-        self._timer = QTimer(self)
-        self._timer.timeout.connect(self._render)
-        self._timer.start(1000 // 30)
-
-    def _on_enabled(self, v: bool):
-        if self.owner is not None and hasattr(self.owner, "set_crop_enabled"):
-            self.owner.set_crop_enabled(bool(v))
-
-    def _reset(self):
-        self.start_pt = self.end_pt = self.initial_rect = None
-
-    def eventFilter(self, obj, ev):
-        if obj is self.preview:
-            t = ev.type()
-            if t == QtCore.QEvent.MouseButtonPress:
-                if ev.button() == Qt.LeftButton:
-                    self.dragging = True
-                    self.start_pt = self.end_pt = ev.pos()
-                elif ev.button() == Qt.RightButton:
-                    self._reset()
-                return True
-            if t == QtCore.QEvent.MouseMove and self.dragging:
-                self.end_pt = ev.pos(); return True
-            if t == QtCore.QEvent.MouseButtonRelease and ev.button() == Qt.LeftButton:
-                self.dragging = False; return True
-        return super().eventFilter(obj, ev)
-
-    def keyPressEvent(self, ev):
-        if ev.key() in (Qt.Key_Return, Qt.Key_Enter): self.accept(); return
-        if ev.key() == Qt.Key_Escape:                 self.reject(); return
-        super().keyPressEvent(ev)
-
-    def _render(self):
-        frame = self.get_frame()
-        if frame is None:
-            self.preview.setText("Нет сигнала"); return
-        self.frame_cache = frame
-        h, w = frame.shape[:2]
-        lw, lh = self.preview.width(), self.preview.height()
-        scale = min(lw / w, lh / h)
-        dw, dh = int(w * scale), int(h * scale)
-        ox, oy = (lw - dw) // 2, (lh - dh) // 2
-
-        rgb   = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-        qimg  = QImage(rgb.data, w, h, QImage.Format_RGB888)
-        pix   = QPixmap.fromImage(qimg).scaled(dw, dh, Qt.KeepAspectRatio, Qt.SmoothTransformation)
-        canvas = QPixmap(lw, lh); canvas.fill(Qt.black)
-        p = QPainter(canvas)
-        p.drawPixmap(ox, oy, pix)
-
-        if self.start_pt and self.end_pt:
-            rect = QtCore.QRect(self.start_pt, self.end_pt).normalized()
-            p.setPen(QtGui.QPen(Qt.green, 2))
-            p.drawRect(rect)
-        elif self.initial_rect:
-            x, y, rw, rh = self.initial_rect
-            p.setPen(QtGui.QPen(Qt.yellow, 2))
-            p.drawRect(int(x*scale)+ox, int(y*scale)+oy, int(rw*scale), int(rh*scale))
-        p.end()
-        self.preview.setPixmap(canvas)
-
-    def selected_rect_source_coords(self):
-        if self.frame_cache is None:
-            return None
-        h, w = self.frame_cache.shape[:2]
-        lw, lh = self.preview.width(), self.preview.height()
-        scale = min(lw / w, lh / h)
-        ox = (lw - int(w * scale)) // 2
-        oy = (lh - int(h * scale)) // 2
-        if self.start_pt and self.end_pt:
-            r  = QtCore.QRect(self.start_pt, self.end_pt).normalized()
-            x  = int(clamp((r.x()  - ox) / scale, 0, w - 1))
-            y  = int(clamp((r.y()  - oy) / scale, 0, h - 1))
-            rw = int(clamp(r.width()  / scale, 1, w - x))
-            rh = int(clamp(r.height() / scale, 1, h - y))
-            return [x, y, rw, rh]
-        return self.initial_rect
-
-# ---------------------------------------------------------------------------
-# Основное окно
-# ---------------------------------------------------------------------------
 class RoundCamWindow(QWidget):
 
     def __init__(self, args):
@@ -5148,7 +4296,8 @@ class RoundCamWindow(QWidget):
         self.cap        = None
         self._cap_lock = threading.RLock()
         self._capture_loop = CameraCaptureLoop(self._cap_lock)
-        self._capture_loop.frame_ready.connect(self._on_capture_frame, Qt.QueuedConnection)
+        self._pending_frame_at = 0.0
+        self._camera_fps = self.fps or 30
         self._capture_loop.no_frame.connect(self._on_capture_no_frame, Qt.QueuedConnection)
         self._pending_frame_bgr = None
         self._pending_frame_id = 0
@@ -5183,12 +4332,18 @@ class RoundCamWindow(QWidget):
         # чтобы избежать двойного мигания подсветки.
         # find_cameras потом просто пропустит уже открытый индекс.
         if not self._open_camera(self.camera_index):
+            if self.camera_index == BROWSER_CAMERA:
+                QMessageBox.critical(None, "КругоЗор", "Не удалось открыть браузер. Для прямого захвата запустите программу с --camera 0.")
+                sys.exit(1)
             # Попробуем первую из доступных
             backend = cv2.CAP_DSHOW if os.name == "nt" else cv2.CAP_ANY
             fallback = next((i for i in range(10) if _can_open_camera(i, backend)), None)
             if fallback is None:
-                QMessageBox.critical(None, "Ошибка", "Камеры не найдены")
-                sys.exit(1)
+                if (QMessageBox.question(
+                        None, "КругоЗор", "Прямой захват недоступен. Открыть камеру через браузер?",
+                        QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes):
+                    sys.exit(1)
+                fallback = BROWSER_CAMERA
             _logger.warning("Камера %s недоступна, используем %s",
                             self.camera_index, fallback)
             self.camera_index = fallback
@@ -5200,9 +4355,12 @@ class RoundCamWindow(QWidget):
             self.save_config()
 
         # Теперь находим все камеры, пропуская уже открытую
-        self.available_cameras = find_cameras(skip_index=self.camera_index)
+        self.available_cameras = ([BROWSER_CAMERA] if self.camera_index == BROWSER_CAMERA
+                                  else find_cameras(skip_index=self.camera_index))
         if not self.available_cameras:
             self.available_cameras = [self.camera_index]
+        if self.camera_index not in self.available_cameras:
+            self.available_cameras.append(self.camera_index)
         self.camera_names = {}
         self._refresh_camera_names()
 
@@ -5239,9 +4397,12 @@ class RoundCamWindow(QWidget):
         # ползунка виньетки при изменении из контекстного меню
         self._chroma_dlg = None
         self._hotkeys_dlg = None
-        self._vcam_dlg = None
 
+        self._broadcast_window = None
+
+        self._building = True
         self._build_menus()
+        self._building = False
         # Шорткаты создаём ПОСЛЕ build_menus — у act_chroma и act_chroma_cfg
         # были setShortcut, мы их сейчас тоже обновим через _apply_hotkeys.
         self._apply_hotkeys()
@@ -5249,6 +4410,14 @@ class RoundCamWindow(QWidget):
     # ------------------------------------------------------------------
     # Открытие камеры — единственная точка
     # ------------------------------------------------------------------
+    def _reset_source_tracking(self):
+        self._dynamic_crop_runtime = DynamicCropRuntimeState()
+        self._ptz_runtime = PTZRuntimeState()
+        self._face_director_last_result = None
+        self._reset_face_director()
+        self._live_pick_colors.clear()
+        self._live_pick_refs.clear()
+
     def _open_camera(self, index: int) -> bool:
         if getattr(self, "_shutdown_started", False):
             return False
@@ -5260,7 +4429,14 @@ class RoundCamWindow(QWidget):
         if self._capture_loop.is_running():
             _logger.error("Предыдущий поток захвата камеры ещё не остановился")
             return False
-        cap = cv2.VideoCapture(index, backend)
+        try:
+            cap = (BrowserCamera("Основная камера", self.req_width, self.req_height, self.fps)
+                   if index == BROWSER_CAMERA else cv2.VideoCapture(index, backend))
+        except (OSError, cv2.error):
+            _logger.error("Не удалось запустить источник камеры %s", index)
+            return False
+        self._camera_started_at = time.monotonic()
+        self._capture_warned = False
         if not cap.isOpened():
             try:
                 cap.release()
@@ -5276,6 +4452,10 @@ class RoundCamWindow(QWidget):
         except Exception as e:
             _log_exc("Ошибка настройки камеры", e)
         self.cap = cap
+        self._reset_source_tracking()
+        measured_fps = cap.get(cv2.CAP_PROP_FPS)
+        self._camera_fps = round(measured_fps) if 1 <= measured_fps <= 240 else self.fps or 30
+        self.last_frame_bgr = None
         self._last_vcam_rgb = None
         self._last_window_layer = None
         self._vignette_confidence = (None, None, None)
@@ -5287,14 +4467,13 @@ class RoundCamWindow(QWidget):
         _logger.info("Камера %s открыта, захват запущен в worker-thread", index)
         return True
 
-    def _on_capture_frame(self, frame):
-        if getattr(self, "_shutdown_started", False):
-            return
-        self._pending_frame_bgr = frame
-        self._pending_frame_id += 1
-
     def _on_capture_no_frame(self, missed: int):
         self._no_frame_count = int(missed)
+        if (self.camera_index != BROWSER_CAMERA and not self._capture_warned
+                and missed >= 3 and time.monotonic() - self._camera_started_at >= 2
+                and getattr(self, "tray", None) is not None):
+            self._capture_warned = True
+            self.tray.showMessage("Нет кадров", 'Выберите "Камера через браузер" в списке камер.')
         if missed in (1, 30, 100):
             _logger.warning("Нет кадра (worker count=%d)", missed)
 
@@ -5307,8 +4486,16 @@ class RoundCamWindow(QWidget):
         if release:
             self.cap = None
         self._pending_frame_bgr = None
+        self._clear_signal()
         if log:
-            _logger.info("Физическая камера освобождена")
+            _logger.info("Остановка камеры" if self._capture_loop.is_running() else "Камера освобождена")
+
+    def _clear_signal(self):
+        self.last_frame_bgr = self._last_vcam_rgb = self._last_window_layer = None
+        self._pending_frame_at = 0.0
+        self._current_qpix = QPixmap()
+        self.update()
+
 
     # ------------------------------------------------------------------
     # Построение меню
@@ -5321,25 +4508,12 @@ class RoundCamWindow(QWidget):
         parent.addMenu(m)
         return m
 
-    def _slider_row(self, parent_menu: QMenu, prefix: str,
-                    lo: int, hi: int, val: int):
-        """Создаёт QWidgetAction с лейблом и ползунком для меню.
-        Возвращает (action, label, slider)."""
-        lbl = QLabel(f"{prefix}: {val}")
-        lbl.setStyleSheet("color:rgba(255,255,255,0.92); min-width:128px;")
-        sld = QSlider(Qt.Horizontal)
-        sld.setRange(lo, hi); sld.setValue(val)
-        w   = QWidget(parent_menu)
-        lay = QHBoxLayout(w); lay.setContentsMargins(10, 6, 10, 6)
-        lay.addWidget(lbl); lay.addWidget(sld)
-        wa  = QWidgetAction(parent_menu); wa.setDefaultWidget(w)
-        return wa, lbl, sld
 
     def _build_menus(self):
         # ---- Общие QAction (используются в обоих меню) ----
         self.act_on_top      = QAction("Всегда поверх",        self, checkable=True)
         self.act_mirror      = QAction("Отразить зеркально",   self, checkable=True)
-        self.act_click_thru  = QAction("Прокликиваемый",       self, checkable=True)
+        self.act_click_thru  = QAction("Пропускать щелчки мыши",       self, checkable=True)
         self.act_vcam_enable = QAction("Включить виртуальную камеру",             self, checkable=True)
         self.act_vcam_mirror = QAction("Отразить зеркально",   self, checkable=True)
         self.act_chroma      = QAction("Хромакей: вкл/выкл",   self, checkable=True)
@@ -5412,14 +4586,17 @@ class RoundCamWindow(QWidget):
             self._cam_group.addAction(a)
             self._cam_actions.append(a)
 
+        self.act_broadcast = QAction("Трансляция (просмотр камеры)…", self)
+        self.act_broadcast.triggered.connect(self._open_broadcast)
+        self.tray_act_show = QAction("Показать окно", self, checkable=True, checked=True)
+        self.tray_act_show.toggled.connect(self._on_tray_show)
+
         # ---- Контекстное меню окна ----
         self.ctx_menu = QMenu(self)
         self.ctx_menu.aboutToShow.connect(self._prepare_context_menu)
         self._fill_menu(self.ctx_menu, is_tray=False)
 
         # ---- Меню трея ----
-        self.tray_act_show = QAction("Показать окно", self, checkable=True, checked=True)
-        self.tray_act_show.toggled.connect(self._on_tray_show)
         self.tray_status_camera = QAction("Камера: —", self)
         self.tray_status_crop = QAction("Кроп: —", self)
         self.tray_status_ptz = QAction("PTZ: —", self)
@@ -5455,7 +4632,7 @@ class RoundCamWindow(QWidget):
         # Пункт «Хромакей…» в меню теперь сразу открывает диалог,
         # а не подменю «Вкл/выкл / Настройки». act_chroma_cfg всё
         # равно нужен — у него хоткей Ctrl+K.
-        self.act_chroma_cfg.triggered.connect(lambda: self._open_chroma_dialog())
+        self.act_chroma_cfg.triggered.connect(lambda: self._open_chroma_dialog(0))
         self.act_composition_head.triggered.connect(lambda checked=False: self._apply_composition_preset("head"))
         self.act_composition_shoulders.triggered.connect(lambda checked=False: self._apply_composition_preset("shoulders"))
         self.act_composition_torso.triggered.connect(lambda checked=False: self._apply_composition_preset("torso"))
@@ -5511,190 +4688,6 @@ class RoundCamWindow(QWidget):
         self._set_window_shape(self.state.window_shape)
         self._update_cam_label()
 
-    def _spin_action(self, parent_menu: QMenu, label: str, widget: QWidget) -> QWidgetAction:
-        row = QWidget(parent_menu)
-        lay = QHBoxLayout(row)
-        lay.setContentsMargins(10, 4, 10, 4)
-        lay.setSpacing(8)
-        lbl = QLabel(label)
-        lbl.setMinimumWidth(150)
-        lay.addWidget(lbl)
-        lay.addWidget(widget)
-        act = QWidgetAction(parent_menu)
-        act.setDefaultWidget(row)
-        return act
-
-    def _make_menu_spin(self, value, minimum, maximum, *, suffix="", step=1, decimals=None, callback=None):
-        if decimals is None:
-            sp = QSpinBox()
-            sp.setRange(int(minimum), int(maximum))
-            sp.setSingleStep(int(step))
-            sp.setValue(int(value))
-        else:
-            sp = QtWidgets.QDoubleSpinBox()
-            sp.setRange(float(minimum), float(maximum))
-            sp.setSingleStep(float(step))
-            sp.setDecimals(int(decimals))
-            sp.setValue(float(value))
-        sp.setKeyboardTracking(False)
-        sp.setMinimumWidth(86)
-        if suffix:
-            sp.setSuffix(suffix)
-        if callback is not None:
-            sp.valueChanged.connect(callback)
-        return sp
-
-    def _make_menu_slider(self, value, minimum, maximum, *, scale=1.0,
-                          suffix="", callback=None, width=170):
-        slider = QSlider(Qt.Horizontal)
-        slider.setRange(int(round(minimum * scale)), int(round(maximum * scale)))
-        slider.setValue(int(round(value * scale)))
-        slider.setMinimumWidth(width)
-        value_lbl = QLabel("")
-        value_lbl.setMinimumWidth(48)
-        value_lbl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        value_lbl.setStyleSheet("color:#aeb7c2;")
-
-        def _fmt(raw: int) -> str:
-            val = raw / float(scale)
-            if scale >= 100:
-                text = f"{val:.2f}"
-            elif scale >= 10:
-                text = f"{val:.1f}"
-            else:
-                text = f"{int(round(val))}"
-            return text + suffix
-
-        def _changed(raw: int):
-            value_lbl.setText(_fmt(raw))
-            if callback is not None:
-                callback(raw / float(scale))
-
-        slider.valueChanged.connect(_changed)
-        value_lbl.setText(_fmt(slider.value()))
-
-        row = QWidget()
-        lay = QHBoxLayout(row)
-        lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(8)
-        lay.addWidget(slider)
-        lay.addWidget(value_lbl)
-        return row
-
-    def _set_dynamic_param(self, name: str, value, *, reset_runtime: bool = True):
-        cfg = self.dynamic_crop
-        if name in ("analysis_scale_percent", "min_face_size_full_frame", "vignette_panel_width"):
-            value = int(value)
-        elif name in ("arrows_move_face", "invert_arrows_x", "invert_arrows_y", "show_debug_view", "auto_zoom_enabled"):
-            value = bool(value)
-        else:
-            value = float(value)
-        setattr(cfg, name, value)
-        if name == "position_smoothing":
-            cfg.smoothing = float(value)
-        elif name == "position_dead_zone":
-            cfg.center_dead_zone = float(value)
-        max_offset = float(getattr(cfg, "max_composition_offset", MAX_COMPOSITION_OFFSET))
-        cfg.offset_x = float(clamp(getattr(cfg, "offset_x", 0.0), -max_offset, max_offset))
-        cfg.offset_y = float(clamp(getattr(cfg, "offset_y", -0.05), -max_offset, max_offset))
-        cfg.circle_offset_x = float(clamp(getattr(cfg, "circle_offset_x", 0.0), -max_offset, max_offset))
-        cfg.circle_offset_y = float(clamp(getattr(cfg, "circle_offset_y", 0.0), -max_offset, max_offset))
-        if reset_runtime and name in ("min_face_size_full_frame", "analysis_scale_percent"):
-            self._dynamic_crop_runtime = DynamicCropRuntimeState()
-            self._reset_face_director()
-        self._sync_dynamic_menu_actions()
-
-        dlg = getattr(self, "_chroma_dlg", None)
-        if dlg is not None:
-            try:
-                if hasattr(dlg, "_load_dynamic_from_owner"):
-                    dlg._load_dynamic_from_owner()
-                if hasattr(dlg, "_update_crop_label"):
-                    dlg._update_crop_label()
-            except (RuntimeError, AttributeError):
-                self._chroma_dlg = None
-        if self.chroma.persist:
-            self.save_config()
-
-    def _add_dynamic_crop_menu_controls(self, dyn_m: QMenu):
-        cfg = self.dynamic_crop
-        dyn_m.addAction(self.act_dynamic_debug)
-        dyn_m.addSeparator()
-        dyn_m.addAction(self._spin_action(
-            dyn_m, "Диаметр круга",
-            self._make_menu_slider(cfg.circle_to_head, DYNAMIC_CROP_MIN_CIRCLE_TO_HEAD, DYNAMIC_CROP_MAX_CIRCLE_TO_HEAD, scale=100, callback=lambda v: self._set_dynamic_param("circle_to_head", v, reset_runtime=False))
-        ))
-        dyn_m.addAction(self._spin_action(
-            dyn_m, "Круг X",
-            self._make_menu_slider(getattr(cfg, "circle_offset_x", 0.0), -MAX_COMPOSITION_OFFSET, MAX_COMPOSITION_OFFSET, scale=100, callback=lambda v: self._set_dynamic_param("circle_offset_x", v, reset_runtime=False))
-        ))
-        dyn_m.addAction(self._spin_action(
-            dyn_m, "Круг Y",
-            self._make_menu_slider(getattr(cfg, "circle_offset_y", 0.0), -MAX_COMPOSITION_OFFSET, MAX_COMPOSITION_OFFSET, scale=100, callback=lambda v: self._set_dynamic_param("circle_offset_y", v, reset_runtime=False))
-        ))
-        dyn_m.addAction(self._spin_action(
-            dyn_m, "Лицо X",
-            self._make_menu_slider(getattr(cfg, "offset_x", 0.0), -MAX_COMPOSITION_OFFSET, MAX_COMPOSITION_OFFSET, scale=100, callback=lambda v: self._set_dynamic_param("offset_x", v, reset_runtime=False))
-        ))
-        dyn_m.addAction(self._spin_action(
-            dyn_m, "Лицо Y",
-            self._make_menu_slider(getattr(cfg, "offset_y", -0.05), -MAX_COMPOSITION_OFFSET, MAX_COMPOSITION_OFFSET, scale=100, callback=lambda v: self._set_dynamic_param("offset_y", v, reset_runtime=False))
-        ))
-        dyn_m.addAction(self._spin_action(
-            dyn_m, "Запас",
-            self._make_menu_slider(getattr(cfg, "crop_padding", DEFAULT_DYNAMIC_CROP_PADDING), 1.0, 1.6, scale=100, callback=lambda v: self._set_dynamic_param("crop_padding", v, reset_runtime=False))
-        ))
-        dyn_m.addAction(self._spin_action(
-            dyn_m, "Плавн. позиция",
-            self._make_menu_slider(getattr(cfg, "position_smoothing", getattr(cfg, "smoothing", DEFAULT_SMOOTHING)), 0.0, 0.80, scale=100, callback=lambda v: self._set_dynamic_param("position_smoothing", v, reset_runtime=False))
-        ))
-        dyn_m.addAction(self._spin_action(
-            dyn_m, "Плавн. масштаб",
-            self._make_menu_slider(getattr(cfg, "scale_smoothing", 0.22), 0.0, 0.80, scale=100, callback=lambda v: self._set_dynamic_param("scale_smoothing", v, reset_runtime=False))
-        ))
-        dyn_m.addAction(self._spin_action(
-            dyn_m, "Возврат",
-            self._make_menu_slider(getattr(cfg, "return_speed", DEFAULT_DYNAMIC_RETURN_SPEED), 0.0, 1.0, scale=100, callback=lambda v: self._set_dynamic_param("return_speed", v, reset_runtime=False))
-        ))
-        dyn_m.addAction(self._spin_action(
-            dyn_m, "Порог позиции",
-            self._make_menu_slider(getattr(cfg, "position_dead_zone", getattr(cfg, "center_dead_zone", DEFAULT_DYNAMIC_CENTER_DEAD_ZONE)), 0.0, 0.30, scale=100, callback=lambda v: self._set_dynamic_param("position_dead_zone", v, reset_runtime=False))
-        ))
-        dyn_m.addAction(self._spin_action(
-            dyn_m, "Порог масштаба",
-            self._make_menu_slider(getattr(cfg, "scale_dead_zone", 0.08), 0.0, 0.30, scale=100, callback=lambda v: self._set_dynamic_param("scale_dead_zone", v, reset_runtime=False))
-        ))
-        dyn_m.addAction(self._spin_action(
-            dyn_m, "Макс. смещение",
-            self._make_menu_slider(getattr(cfg, "max_composition_offset", MAX_COMPOSITION_OFFSET), 0.05, 1.00, scale=100, callback=lambda v: self._set_dynamic_param("max_composition_offset", v, reset_runtime=False))
-        ))
-        dyn_m.addAction(self._spin_action(
-            dyn_m, "Анализ кадра",
-            self._make_menu_slider(cfg.analysis_scale_percent, DYNAMIC_CROP_ANALYSIS_MIN, DYNAMIC_CROP_ANALYSIS_MAX, scale=1, suffix="%", callback=lambda v: self._set_dynamic_param("analysis_scale_percent", v))
-        ))
-        dyn_m.addAction(self._spin_action(
-            dyn_m, "Мин. лицо",
-            self._make_menu_slider(getattr(cfg, "min_face_size_full_frame", MIN_FACE_SIZE_FULL_FRAME), 24, 600, scale=1, suffix=" px", callback=lambda v: self._set_dynamic_param("min_face_size_full_frame", v))
-        ))
-        dyn_m.addAction(self._spin_action(
-            dyn_m, "Шаг стрелок",
-            self._make_menu_slider(getattr(cfg, "nudge_step", COMPOSITION_NUDGE_STEP), 0.001, 0.100, scale=1000, callback=lambda v: self._set_dynamic_param("nudge_step", v, reset_runtime=False))
-        ))
-        dyn_m.addSeparator()
-        act_move_face = QAction("Стрелки двигают лицо в круге", self, checkable=True)
-        act_move_face.setChecked(bool(getattr(cfg, "arrows_move_face", True)))
-        act_move_face.toggled.connect(lambda v: self._set_dynamic_param("arrows_move_face", v, reset_runtime=False))
-        dyn_m.addAction(act_move_face)
-        act_inv_x = QAction("Инвертировать ← / →", self, checkable=True)
-        act_inv_x.setChecked(bool(getattr(cfg, "invert_arrows_x", False)))
-        act_inv_x.toggled.connect(lambda v: self._set_dynamic_param("invert_arrows_x", v, reset_runtime=False))
-        dyn_m.addAction(act_inv_x)
-        act_inv_y = QAction("Инвертировать ↑ / ↓", self, checkable=True)
-        act_inv_y.setChecked(bool(getattr(cfg, "invert_arrows_y", False)))
-        act_inv_y.toggled.connect(lambda v: self._set_dynamic_param("invert_arrows_y", v, reset_runtime=False))
-        dyn_m.addAction(act_inv_y)
-        dyn_m.addSeparator()
-        dyn_m.addAction(self.act_dynamic_reset)
 
     def _fill_menu(self, menu: QMenu, is_tray: bool):
         """Заполняет контекстное меню окна и меню трея.
@@ -5706,9 +4699,13 @@ class RoundCamWindow(QWidget):
         # Камера — верхний быстрый пункт, как в старой версии.
         menu.addAction(self.act_cam_toggle)
         menu.addAction(self.act_chroma_cfg)
+        menu.addAction(self.act_broadcast)
 
         # === Окно ===
         win_m = self._sub(menu, "Окно")
+        if not is_tray:
+            win_m.addAction(self.tray_act_show)
+            win_m.addSeparator()
         win_m.addAction(self.act_on_top)
         win_m.addAction(self.act_mirror)
         win_m.addAction(self.act_click_thru)
@@ -5824,10 +4821,6 @@ class RoundCamWindow(QWidget):
         if self.chroma.persist:
             self.save_config()
 
-    def _on_opacity(self, v: int):
-        # Совместимость со старыми вызовами. В меню ползунка больше нет:
-        # непрозрачность теперь живёт только в блоке «Виньетка».
-        self.set_window_opacity_percent(v)
 
     def _on_feather(self, v: int):
         """v13.3: ползунок управляет ТОЛЬКО виньеткой (state.edge_feather).
@@ -5985,17 +4978,20 @@ class RoundCamWindow(QWidget):
         self._sync_chroma_dialog_vignette_controls()
         self._apply_window_flags()
         _logger.info("always_on_top=%s", self.state.always_on_top)
+        self.save_config()
 
     def set_window_mirror(self, v: bool):
         self.state.window_mirror = bool(v)
         self._set_action_checked(self.act_mirror, self.state.window_mirror)
         self._sync_chroma_dialog_vignette_controls()
+        self.save_config()
 
     def set_click_through(self, v: bool):
         self.state.click_through = bool(v)
         self._set_action_checked(self.act_click_thru, self.state.click_through)
         self._sync_chroma_dialog_vignette_controls()
         self._apply_click_through_native()
+        self.save_config()
 
     def set_vcam_enabled(self, v: bool):
         if getattr(self, "_shutdown_started", False):
@@ -6007,13 +5003,23 @@ class RoundCamWindow(QWidget):
             self.act_vcam_enable.setChecked(v)
             self.act_vcam_enable.blockSignals(False)
         if v:
-            self._ensure_frame_source()
             self._start_vcam()
         else:
             self._stop_vcam()
             self._release_frame_source_if_idle()
+        self._sync_output_state()
         if self.chroma.persist:
             self.save_config()
+
+    def _sync_output_state(self):
+        self._set_action_checked(self.act_vcam_enable, self.state.vcam_enabled)
+        dlg = self._chroma_dlg
+        if dlg:
+            with QtCore.QSignalBlocker(dlg.vcam_enabled_chk):
+                dlg.vcam_enabled_chk.setChecked(self.state.vcam_enabled)
+            dlg._update_vcam_status()
+        if not self.state.vcam_enabled:
+            self._release_frame_source_if_idle()
 
     def set_vcam_mirror(self, v: bool):
         changed = self.state.vcam_mirror != bool(v)
@@ -6029,6 +5035,11 @@ class RoundCamWindow(QWidget):
     def set_chroma_enabled(self, v: bool):
         self.chroma.enabled = bool(v)
         self._set_action_checked(self.act_chroma, self.chroma.enabled)
+        dlg = getattr(self, "_chroma_dlg", None)
+        if dlg:
+            with QtCore.QSignalBlocker(dlg.enabled_chk):
+                dlg.enabled_chk.setChecked(self.chroma.enabled)
+        self.save_config()
 
     def _current_crop_mode(self) -> str:
         """Три взаимоисключающих режима кропа для окна."""
@@ -6058,6 +5069,9 @@ class RoundCamWindow(QWidget):
                 pass
 
         self._sync_dynamic_menu_actions()
+        self.act_ptz_auto.setEnabled(mode == "dynamic")
+        if mode != "dynamic" and self.ptz.enabled:
+            self.set_ptz_auto_enabled(False)
 
         dlg = getattr(self, "_chroma_dlg", None)
         if dlg is not None:
@@ -6108,6 +5122,7 @@ class RoundCamWindow(QWidget):
                 dlg.dynamic_auto_zoom_chk.blockSignals(True)
                 dlg.dynamic_auto_zoom_chk.setChecked(bool(getattr(self.dynamic_crop, "auto_zoom_enabled", False)) or str(getattr(self.dynamic_crop, "zoom_mode", "locked") or "locked").lower() == "auto")
                 dlg.dynamic_auto_zoom_chk.blockSignals(False)
+                dlg.dynamic_circle_sld.setEnabled(self.dynamic_crop.enabled and self.dynamic_crop.auto_zoom_enabled)
             if hasattr(dlg, "_update_crop_label"):
                 dlg._update_crop_label()
         except (RuntimeError, AttributeError):
@@ -6268,6 +5283,7 @@ class RoundCamWindow(QWidget):
                 if (isinstance(current, bool) and isinstance(value, bool) or
                     isinstance(current, (int, float)) and not isinstance(current, bool) and isinstance(value, (int, float)) and not isinstance(value, bool) or
                     isinstance(current, str) and isinstance(value, str) or
+                    name == "locked_diameter_ratio" and value is None or
                     current is None and (value is None or isinstance(value, (int, float)))):
                     setattr(cfg, name, value)
             self.crop.rect = _safe_rect(saved["crop"].get("rect"), self.crop.rect)
@@ -6287,9 +5303,10 @@ class RoundCamWindow(QWidget):
             cfg.zoom_mode = "auto"
             cfg.auto_zoom_max_ratio = 2.0
             self.set_crop_mode("dynamic", save=False)
-        if bool(getattr(cfg, "enabled", False)):
+        if "dynamic_crop" not in saved and cfg.enabled:
             cfg.auto_composition = True
             cfg.composition_profile = preset
+        cfg.composition_profile = preset
         self._dynamic_crop_runtime = DynamicCropRuntimeState()
         self._reset_face_director()
         self._sync_dynamic_menu_actions()
@@ -6313,6 +5330,9 @@ class RoundCamWindow(QWidget):
         self._set_action_checked(self.act_shape_circ, shape == "circle")
         self._set_action_checked(self.act_shape_sq, shape == "square")
         self._update_mask(); self.update()
+        if self._chroma_dlg:
+            self._chroma_dlg._sync_crop_mode_radios()
+        self.save_config()
 
     # ------------------------------------------------------------------
     # Камера
@@ -6324,6 +5344,7 @@ class RoundCamWindow(QWidget):
 
     def toggle_camera(self):
         if self.cap and self.cap.isOpened():
+            self.set_vcam_enabled(False)
             self._stop_capture_loop(release=True, log=True)
             self._frame_timer.stop()
             _logger.info("Камера выключена")
@@ -6339,7 +5360,7 @@ class RoundCamWindow(QWidget):
         # простым zip/sort: порядок PnP-устройств и индексов CAP_DSHOW — разные
         # вещи. Поэтому не показываем пользователю потенциально ложные имена.
         # Для удобства остаются ручные aliases через UI.
-        self._windows_camera_names = get_windows_camera_names()
+
         self.camera_names = {}
 
     def camera_display_name(self, idx: int, include_props: bool = False) -> str:
@@ -6348,16 +5369,13 @@ class RoundCamWindow(QWidget):
         if not isinstance(aliases, dict):
             aliases = {}
             self.state.camera_aliases = aliases
-        base = str(aliases.get(str(idx)) or self.camera_names.get(idx) or f"Камера {idx}")
+        base = ("Камера через браузер" if idx == BROWSER_CAMERA else
+                str(aliases.get(str(idx)) or self.camera_names.get(idx) or f"Камера {idx}"))
         if include_props and idx == getattr(self, "camera_index", -1):
-            cap = getattr(self, "cap", None)
-            if cap is not None and cap.isOpened():
-                with getattr(self, "_cap_lock", threading.RLock()):
-                    w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
-                    h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
-                    fps = int(round(cap.get(cv2.CAP_PROP_FPS) or (self.fps or 30)))
-                if w > 0 and h > 0:
-                    return f"{base} · {w}×{h} · {fps} FPS"
+            frame = self._pending_frame_bgr
+            if self.cap is not None and frame is not None:
+                h, w = frame.shape[:2]
+                return f"{base} · {w}×{h} · {self._camera_fps} FPS"
         return base
 
     def refresh_camera_labels(self):
@@ -6376,12 +5394,26 @@ class RoundCamWindow(QWidget):
 
     def switch_camera(self, index: int):
         if index == self.camera_index:
+            if isinstance(self.cap, BrowserCamera) and not self.cap.reopen():
+                QMessageBox.warning(self, "КругоЗор", "Не удалось открыть вкладку.")
+            return
+        broadcast = self._broadcast_window
+        if broadcast is not None and index in broadcast.reserved_indices():
+            QMessageBox.information(self, "Камера занята",
+                                    "Эта камера используется в окне трансляции. Сначала остановите трансляцию.")
+            for action in self._cam_actions:
+                action.setChecked(int(action.data()) == self.camera_index)
             return
         old_index = self.camera_index
         was_active = self._frame_timer.isActive()
         self._stop_capture_loop(release=True, log=False)
         self.camera_index = index
-        if self._open_camera(index):
+        if not was_active or self._open_camera(index):
+            self._reset_source_tracking()
+            self.ptz.home_pan = self.ptz.home_tilt = self.ptz.home_zoom = None
+            self.set_ptz_auto_enabled(False)
+            if self.vcam is not None:
+                self._stop_vcam()
             for a in self._cam_actions:
                 a.setChecked(int(a.data()) == index)
             if was_active:
@@ -6397,6 +5429,12 @@ class RoundCamWindow(QWidget):
             self._open_camera(old_index)
             for a in self._cam_actions:
                 a.setChecked(int(a.data()) == old_index)
+        self._update_cam_label()
+        if self._chroma_dlg:
+            self._chroma_dlg._reload_camera_combo()
+            self._chroma_dlg._load_ptz_from_owner()
+        if broadcast is not None:
+            broadcast.refresh_sources()
 
     def refresh_cameras(self):
         """Пересканирует доступные камеры и пересобирает подменю «Камера».
@@ -6404,7 +5442,10 @@ class RoundCamWindow(QWidget):
         уже после старта программы — она не появится в списке без
         повторного сканирования."""
         old_list = list(self.available_cameras)
-        new_list = find_cameras(skip_index=self.camera_index)
+        broadcast = self._broadcast_window
+        reserved = broadcast.reserved_indices() if broadcast is not None else ()
+        new_list = find_cameras(skip_index=self.camera_index, reserved_indices=reserved)
+        new_list.extend(reserved)
         # find_cameras пропускает уже открытый индекс — добавим его сами,
         # чтобы он остался в подменю
         if self.camera_index not in new_list:
@@ -6468,7 +5509,7 @@ class RoundCamWindow(QWidget):
         _logger.info("Список камер обновлён: %s", self.available_cameras)
         QMessageBox.information(
             self, "Готово",
-            f"Найдено камер: {len(self.available_cameras)}.")
+            f"Найдено камер: {len(set(self.available_cameras) - {BROWSER_CAMERA})}.")
 
     # ------------------------------------------------------------------
     # Источник кадров
@@ -6497,7 +5538,8 @@ class RoundCamWindow(QWidget):
         """Освобождает физическую камеру только если нет окна и vcam."""
         if getattr(self, "_shutdown_started", False):
             return
-        if self.isVisible() or self.state.vcam_enabled:
+        broadcast = self._broadcast_window
+        if self.isVisible() or self.state.vcam_enabled or (broadcast is not None and broadcast.uses_main):
             return
         try:
             if self._frame_timer.isActive():
@@ -6511,6 +5553,15 @@ class RoundCamWindow(QWidget):
     # ------------------------------------------------------------------
     # Показ/скрытие окна из трея
     # ------------------------------------------------------------------
+    def _open_broadcast(self):
+        if self._broadcast_window is None:
+            self._broadcast_window = BroadcastWindow(self, CameraCaptureLoop)
+            self._broadcast_window.setWindowIcon(self._icon)
+        self._broadcast_window.refresh_sources()
+        self._broadcast_window.show()
+        self._broadcast_window.raise_()
+        self._broadcast_window.activateWindow()
+
     def _on_tray_icon_activated(self, reason):
         if reason == QSystemTrayIcon.Trigger:
             wanted = not self.isVisible()
@@ -6542,25 +5593,19 @@ class RoundCamWindow(QWidget):
                                 "Установите pyvirtualcam и драйвер.")
             self.state.vcam_enabled = False
             self._set_action_checked(self.act_vcam_enable, False)
+            self._sync_output_state()
             return
         if self.vcam is None:
-            if not (self.cap and self.cap.isOpened()):
-                self._ensure_frame_source()
-            if self.last_frame_bgr is None and self._pending_frame_bgr is not None:
-                self.last_frame_bgr = self._pending_frame_bgr
-            # Если разрешение не задано через --vcam-res, берём фактическое
-            # из последнего полученного кадра. v13.3: в режиме
-            # passthrough_native ОБЯЗАТЕЛЬНО берём из реального кадра,
-            # игнорируя override — иначе теряется смысл «как с
-            # физической камеры».
-            need_native = self.state.vcam_passthrough_native
-            if need_native or not self.vcam_res_override:
-                if self.last_frame_bgr is not None:
-                    h, w = self.last_frame_bgr.shape[:2]
-                    self.vcam_w, self.vcam_h = w, h
-                else:
-                    # Кадра ещё нет — возьмём разумный дефолт
-                    self.vcam_w, self.vcam_h = 1280, 720
+            if self.cap is None and not self._ensure_frame_source():
+                self.state.vcam_enabled = False
+                self._set_action_checked(self.act_vcam_enable, False)
+                self._sync_output_state()
+                return
+            frame = self._pending_frame_bgr
+            if frame is None:
+                return
+            if self.state.vcam_passthrough_native or not self.vcam_res_override:
+                self.vcam_h, self.vcam_w = frame.shape[:2]
             else:
                 self.vcam_w, self.vcam_h = self.vcam_res_override
             try:
@@ -6575,6 +5620,7 @@ class RoundCamWindow(QWidget):
                 self.state.vcam_enabled = False
                 self._set_action_checked(self.act_vcam_enable, False)
                 QMessageBox.critical(self, "Ошибка", f"Виртуальная камера:\n{e}")
+                self._sync_output_state()
 
     def _stop_vcam(self):
         self._last_vcam_rgb = None
@@ -6612,7 +5658,7 @@ class RoundCamWindow(QWidget):
 
     def _ptz_adjust(self, axis: str, direction: int, reason: str = "auto") -> bool:
         cap = getattr(self, "cap", None)
-        if cap is None or not cap.isOpened():
+        if cap is None or isinstance(cap, BrowserCamera) or not cap.isOpened():
             self._ptz_runtime.last_error = "камера не открыта"
             return False
         prop = self._ptz_prop(axis)
@@ -6655,7 +5701,7 @@ class RoundCamWindow(QWidget):
         # а не от cap.get(). У многих DirectShow-драйверов cap.get() врёт: всегда
         # возвращает 0 или старое значение. Тогда v9 каждый раз слал один и тот же
         # target и камера визуально не двигалась. Великолепная API-ловушка, куда же без неё.
-        if automatic and current is not None:
+        if automatic and current is not None and (current != 0 or stored_command is None):
             base = current
         elif stored_command is not None and np.isfinite(float(stored_command)):
             base = float(stored_command)
@@ -6681,10 +5727,11 @@ class RoundCamWindow(QWidget):
             self._ptz_runtime.last_error = f"{axis}: {e}"
             return False
 
-        setattr(self._ptz_runtime, command_attr, float(target))
-        attr = f"last_{axis}"
-        if hasattr(self._ptz_runtime, attr):
-            setattr(self._ptz_runtime, attr, float(target))
+        if ok:
+            setattr(self._ptz_runtime, command_attr, float(target))
+            attr = f"last_{axis}"
+            if hasattr(self._ptz_runtime, attr):
+                setattr(self._ptz_runtime, attr, float(target))
 
         current_txt = "?" if current is None else f"{current:.2f}"
         self._ptz_runtime.last_command = (
@@ -6697,7 +5744,7 @@ class RoundCamWindow(QWidget):
             self._ptz_runtime.failed_commands = int(getattr(self._ptz_runtime, "failed_commands", 0)) + 1
             if str(reason).startswith("auto") or "edge" in str(reason) or "focus" in str(reason):
                 if self._ptz_runtime.failed_commands >= 3:
-                    self.ptz.enabled = False
+                    self.set_ptz_auto_enabled(False)
                     self._ptz_runtime.last_error = "auto-PTZ отключён: драйвер не принимает команды"
                     self._sync_ptz_menu_actions()
         else:
@@ -6726,7 +5773,7 @@ class RoundCamWindow(QWidget):
     def _ptz_read_axis(self, axis: str) -> float | None:
         cap = getattr(self, "cap", None)
         prop = self._ptz_prop(axis)
-        if cap is None or not cap.isOpened() or prop is None:
+        if cap is None or isinstance(cap, BrowserCamera) or not cap.isOpened() or prop is None:
             return None
         try:
             lock = getattr(self, "_cap_lock", threading.RLock())
@@ -6750,7 +5797,7 @@ class RoundCamWindow(QWidget):
             return True
         cap = getattr(self, "cap", None)
         prop = self._ptz_prop(axis)
-        if cap is None or not cap.isOpened() or prop is None:
+        if cap is None or isinstance(cap, BrowserCamera) or not cap.isOpened() or prop is None:
             self._ptz_runtime.last_error = f"{axis}: камера/свойство недоступно"
             return False
         try:
@@ -6764,12 +5811,13 @@ class RoundCamWindow(QWidget):
         except Exception as e:
             self._ptz_runtime.last_error = f"{axis}: {e}"
             return False
-        command_attr = f"command_{axis}"
-        if hasattr(self._ptz_runtime, command_attr):
-            setattr(self._ptz_runtime, command_attr, float(value))
-        attr = f"last_{axis}"
-        if hasattr(self._ptz_runtime, attr):
-            setattr(self._ptz_runtime, attr, float(value))
+        if ok:
+            command_attr = f"command_{axis}"
+            if hasattr(self._ptz_runtime, command_attr):
+                setattr(self._ptz_runtime, command_attr, float(value))
+            attr = f"last_{axis}"
+            if hasattr(self._ptz_runtime, attr):
+                setattr(self._ptz_runtime, attr, float(value))
         self._ptz_runtime.last_command = f"{axis}={float(value):.2f} · {reason}" if ok else f"{axis}: команда не принята драйвером"
         if ok:
             self._ptz_runtime.last_error = ""
@@ -6804,9 +5852,14 @@ class RoundCamWindow(QWidget):
     def _ptz_remember_home(self):
         """Запоминает базовое положение физической камеры и цели окна."""
         cfg = self.ptz
-        cfg.home_pan = self._ptz_read_axis("pan")
-        cfg.home_tilt = self._ptz_read_axis("tilt")
-        cfg.home_zoom = self._ptz_read_axis("zoom")
+        positions = {axis:self._ptz_read_axis(axis) for axis in ("pan","tilt","zoom")}
+        if all(v is None for v in positions.values()):
+            self._ptz_runtime.last_command = "Нет данных камеры, база сохранена без изменений"
+            self._sync_dynamic_settings_dialog()
+            return
+        for axis, value in positions.items():
+            if value is not None:
+                setattr(cfg, "home_"+axis, value)
 
         dcfg = self.dynamic_crop
         cfg.home_offset_x = float(getattr(dcfg, "offset_x", 0.0))
@@ -6835,7 +5888,9 @@ class RoundCamWindow(QWidget):
         self._dynamic_crop_runtime = DynamicCropRuntimeState()
         self._reset_face_director()
 
-        if ok_pan and ok_tilt and ok_zoom:
+        if not any(v is not None for v in (cfg.home_pan,cfg.home_tilt,cfg.home_zoom)):
+            self._ptz_runtime.last_command = "Цель возвращена, база камеры не задана"
+        elif ok_pan and ok_tilt and ok_zoom:
             self._ptz_runtime.last_command = "камера и цель возвращены к базе"
             self._ptz_runtime.last_error = ""
         else:
@@ -7261,29 +6316,11 @@ class RoundCamWindow(QWidget):
             alpha_disp = cv2.flip(alpha, 1) if mirror else alpha
 
         h, w = disp.shape[:2]
-        scale = max(target / max(1, w), target / max(1, h))
-        nw, nh = max(1, int(ceil(w * scale))), max(1, int(ceil(h * scale)))
-
-        rs = cv2.resize(disp, (nw, nh), interpolation=cv2.INTER_LINEAR)
-        rsa = None
-        if alpha_disp is not None:
-            rsa = cv2.resize(alpha_disp, (nw, nh), interpolation=cv2.INTER_LINEAR)
-
-        sx = max(0, (rs.shape[1] - target) // 2)
-        sy = max(0, (rs.shape[0] - target) // 2)
-        roi = rs[sy:sy + target, sx:sx + target].copy()
-        roi_alpha = rsa[sy:sy + target, sx:sx + target].copy() if rsa is not None else None
-
-        if roi.shape[0] != target or roi.shape[1] != target:
-            pad = np.zeros((target, target, 3), dtype=roi.dtype)
-            pad[:roi.shape[0], :roi.shape[1]] = roi
-            roi = pad
-            if roi_alpha is not None:
-                apad = np.zeros((target, target), dtype=roi_alpha.dtype)
-                apad[:roi_alpha.shape[0], :roi_alpha.shape[1]] = roi_alpha
-                roi_alpha = apad
-
-        return roi, roi_alpha
+        side = min(w, h)
+        x, y = (w-side)//2, (h-side)//2
+        def square(image):
+            return cv2.resize(image[y:y+side, x:x+side], (target, target), interpolation=cv2.INTER_LINEAR)
+        return square(disp), square(alpha_disp) if alpha_disp is not None else None
 
     def _window_visible_circle_size(self, roi: np.ndarray) -> tuple[int, bool]:
         """Returns visible circle diameter and whether content should be shrunk.
@@ -7628,7 +6665,7 @@ class RoundCamWindow(QWidget):
         if not self.dynamic_crop.enabled:
             return
         was_enabled = self.dynamic_crop.enabled
-        self.dynamic_crop = DynamicCropConfig(enabled=was_enabled)
+        self.dynamic_crop = DynamicCropConfig(enabled=was_enabled, composition_presets=self.dynamic_crop.composition_presets)
         self._dynamic_crop_runtime = DynamicCropRuntimeState()
         self._reset_face_director()
         self._sync_dynamic_menu_actions()
@@ -7651,7 +6688,14 @@ class RoundCamWindow(QWidget):
                 return
             if not (self.cap and self.cap.isOpened()):
                 return
+            packet = self._capture_loop.take_latest_frame()
+            if packet is not None:
+                self._pending_frame_at, self._pending_frame_bgr = packet
+                self._pending_frame_id += 1
             if self._pending_frame_bgr is None or self._pending_frame_id == self._processed_frame_id:
+                if self.last_frame_bgr is not None and time.monotonic()-self._pending_frame_at > 1:
+                    self._clear_signal()
+                    self._pending_frame_bgr = None
                 return
             frame = self._pending_frame_bgr
             self._processed_frame_id = self._pending_frame_id
@@ -7672,7 +6716,7 @@ class RoundCamWindow(QWidget):
             dynamic_src = None
             if self.dynamic_crop.enabled:
                 dynamic_src = self._face_director_crop_source(frame)
-                if dynamic_src is None:
+                if dynamic_src is None and self._face_director is None and HAAR_OK:
                     dynamic_src = self._dynamic_crop_source(frame)
             if dynamic_src is not None:
                 src = dynamic_src
@@ -7685,7 +6729,7 @@ class RoundCamWindow(QWidget):
                 src = src[y2:y2+h2, x2:x2+w2].copy()
 
             # Кадр для виртуальной камеры — всегда полный кадр физической камеры.
-            # Кроп относится только к плавающему окну и превью виньетки.
+            # В режиме Телемоста кроп выполняется внутри компоновщика.
             # В режиме «как с физической камеры» это критично: в vcam не должно
             # попадать никаких пользовательских кропов, кеинга, виньеток и фонов.
             vcam_src = frame
@@ -7693,41 +6737,47 @@ class RoundCamWindow(QWidget):
             # Зеркало и масштаб для отображения в окне.
             # Важно: если dynamic crop вышел за границы физического кадра,
             # его технический чёрный padding уходит в отдельную alpha-маску.
-            target = max(1, self.size().width())
-            src_alpha = self._dynamic_crop_alpha_for_window(frame) if dynamic_src is not None else None
-            roi, roi_source_alpha = self._fit_square_with_optional_alpha(
-                src, target, alpha=src_alpha, mirror=bool(self.state.window_mirror))
+            if self.isVisible() or (self._chroma_dlg is not None and self._chroma_dlg.isVisible()):
+                target = max(1, self.size().width())
+                src_alpha = self._dynamic_crop_alpha_for_window(frame) if dynamic_src is not None else None
+                roi, roi_source_alpha = self._fit_square_with_optional_alpha(
+                    src, target, alpha=src_alpha, mirror=bool(self.state.window_mirror))
 
-            confidence = self._shared_vignette_confidence(frame, src, target, self.state.window_mirror)
-            alpha = self._build_alpha(roi, confidence) if self.chroma.enabled else \
-                    np.full((roi.shape[0], roi.shape[1]), 255, dtype=np.uint8)
-            if roi_source_alpha is not None:
-                alpha = (alpha.astype(np.uint16) * roi_source_alpha.astype(np.uint16) // 255).astype(np.uint8)
+                confidence = self._shared_vignette_confidence(frame, src, target, self.state.window_mirror)
+                alpha = self._build_alpha(roi, confidence) if self.chroma.enabled else \
+                        np.full((roi.shape[0], roi.shape[1]), 255, dtype=np.uint8)
+                if roi_source_alpha is not None:
+                    alpha = (alpha.astype(np.uint16) * roi_source_alpha.astype(np.uint16) // 255).astype(np.uint8)
 
-            if self.state.window_shape == "circle":
-                size, should_shrink = self._window_visible_circle_size(roi)
-                if should_shrink and size < min(roi.shape[:2]):
-                    scale = size / max(1, min(roi.shape[:2]))
-                    roi = self._shrink_into_canvas(roi, target, target,
-                                                   scale=scale)
-                    alpha = self._shrink_into_canvas(alpha, target, target, scale=scale, fill_value=0)
-                cm   = self._circle_mask(size)
-                sm   = np.zeros((roi.shape[0], roi.shape[1]), dtype=np.uint8)
-                oy = (roi.shape[0] - size) // 2
-                ox = (roi.shape[1] - size) // 2
-                sm[oy:oy+size, ox:ox+size] = cm
-                alpha = (alpha.astype(np.uint16) * sm // 255).astype(np.uint8)
+                if self.state.window_shape == "circle":
+                    size, should_shrink = self._window_visible_circle_size(roi)
+                    if should_shrink and size < min(roi.shape[:2]):
+                        scale = size / max(1, min(roi.shape[:2]))
+                        roi = self._shrink_into_canvas(roi, target, target,
+                                                       scale=scale)
+                        alpha = self._shrink_into_canvas(alpha, target, target, scale=scale, fill_value=0)
+                    cm   = self._circle_mask(size)
+                    sm   = np.zeros((roi.shape[0], roi.shape[1]), dtype=np.uint8)
+                    oy = (roi.shape[0] - size) // 2
+                    ox = (roi.shape[1] - size) // 2
+                    sm[oy:oy+size, ox:ox+size] = cm
+                    alpha = (alpha.astype(np.uint16) * sm // 255).astype(np.uint8)
 
-            self._last_window_layer = roi, alpha
-            rgb  = cv2.cvtColor(roi, cv2.COLOR_BGR2RGB)
-            argb = np.dstack((rgb, alpha))
-            qimg = QImage(argb.data, argb.shape[1], argb.shape[0], QImage.Format_RGBA8888)
-            self._current_qpix = QPixmap.fromImage(qimg)
-            self.update()
+                self._last_window_layer = roi, alpha
+                rgb  = cv2.cvtColor(roi, cv2.COLOR_BGR2RGB)
+                argb = np.dstack((rgb, alpha))
+                qimg = QImage(argb.data, argb.shape[1], argb.shape[0], QImage.Format_RGBA8888)
+                self._current_qpix = QPixmap.fromImage(qimg)
+                self.update()
 
             # Виртуальная камера — независимый поток. Полный пайплайн
             # (масштаб, кеинг, фон, круг) собран в _compose_vcam_frame —
             # чтобы превью в диалоге могло использовать ровно ту же логику.
+            if self.state.vcam_enabled:
+                if self.vcam is not None and self.state.vcam_passthrough_native and frame.shape[:2] != (self.vcam_h, self.vcam_w):
+                    self._stop_vcam()
+                if self.vcam is None:
+                    self._start_vcam()
             if self.vcam is not None:
                 out = self._compose_vcam_frame(vcam_src)
                 if out is not None:
@@ -7738,7 +6788,7 @@ class RoundCamWindow(QWidget):
                         # блокирует GUI-поток и превращает живое окно в слайдшоу.
                     except Exception as e:
                         _log_exc("Ошибка отправки в vcam", e)
-                        self._stop_vcam()
+                        self.set_vcam_enabled(False)
         except Exception as e:
             _log_exc("on_tick", e)
 
@@ -7778,16 +6828,20 @@ class RoundCamWindow(QWidget):
         except Exception as e:
             _log_exc("Не удалось обновить динамические пипетки", e)
 
-    def _ensure_hybrid_segmenter(self):
+    def _ensure_hybrid_segmenter(self, retry=False):
         segmenter = getattr(self, "_hybrid_segmenter", None)
         if segmenter is not None:
             return segmenter
+        if getattr(self, "_hybrid_load_failed", False) and not retry:
+            return None
         try:
             from kgz_hybrid_chroma import HybridSegmenter
             segmenter = HybridSegmenter(_bundled_asset("selfie_segmenter.tflite"))
+            self._hybrid_load_failed = False
             self._hybrid_segmenter = segmenter
             return segmenter
         except Exception as e:
+            self._hybrid_load_failed = True
             _log_exc("Гибридный хромакей: не удалось загрузить модель", e)
             return None
 
@@ -7855,16 +6909,13 @@ class RoundCamWindow(QWidget):
         for index, slot in enumerate(self.chroma.picks):
             if not slot.enabled or slot.color is None:
                 continue
-            # При HSV добавляем только проверенные динамические пробы: до
-            # первой безопасной пробы старое поведение HSV не меняется.
-            if self.chroma.use_hsv and index not in live_colors:
-                continue
+
+            r, g, b = live_colors.get(index, slot.color)
             if bgr_f is None:
                 bgr_f = bgr.astype(np.float32)
-            r, g, b = live_colors.get(index, slot.color)
-            diff = bgr_f - np.array([b, g, r], dtype=np.float32)
-            dist = np.sqrt((diff ** 2).sum(axis=2))
-            mask = np.maximum(mask, (dist <= float(slot.tol)).astype(np.uint8) * 255)
+            diff = cv2.subtract(bgr_f, (float(b), float(g), float(r), 0.0))
+            sq = cv2.transform(cv2.multiply(diff, diff), np.ones((1,3), np.float32))
+            cv2.bitwise_or(mask, cv2.compare(sq, float(slot.tol)**2, cv2.CMP_LE), dst=mask)
 
         background_coverage = cv2.blur(mask, (3, 3))
         k = int(self.chroma.feather)
@@ -7908,7 +6959,8 @@ class RoundCamWindow(QWidget):
         f = max(0, int(self.state.edge_feather))
         key = (size, f)
         if key not in self._circle_mask_cache:
-            self._circle_mask_cache.clear()   # держим только одну запись
+            if len(self._circle_mask_cache) >= 6:
+                self._circle_mask_cache.clear()
             c = (size - 1) / 2.0
             radius = size / 2.0
             y, x = np.ogrid[:size, :size]
@@ -7940,23 +6992,13 @@ class RoundCamWindow(QWidget):
         sz = int(clamp(self.state.circle_diameter + 20 * d, 120, 1080))
         self.state.circle_diameter = sz
         self.resize(sz, sz)
+        self.save_config()
 
-    def _center_crop(self, rgb, W, H) -> np.ndarray:
-        h, w = rgb.shape[:2]
-        scale = max(W / w, H / h)
-        nw, nh = int(ceil(w * scale)), int(ceil(h * scale))
-        rs = cv2.resize(rgb, (nw, nh), interpolation=cv2.INTER_AREA)
-        x, y = max(0, (nw-W)//2), max(0, (nh-H)//2)
-        out = rs[y:y+H, x:x+W].copy()
-        if out.shape[:2] != (H, W):
-            pad = np.zeros((H, W, 3), dtype=out.dtype)
-            pad[:out.shape[0], :out.shape[1]] = out; out = pad
-        return out
 
     def _letterbox(self, rgb, W, H) -> np.ndarray:
         h, w = rgb.shape[:2]
         scale = min(W / w, H / h)
-        nw, nh = int(w * scale), int(h * scale)
+        nw, nh = max(1,int(w * scale)), max(1,int(h * scale))
         rs  = cv2.resize(rgb, (nw, nh), interpolation=cv2.INTER_AREA)
         out = np.zeros((H, W, 3), dtype=np.uint8)
         x, y = (W-nw)//2, (H-nh)//2
@@ -8213,6 +7255,13 @@ class RoundCamWindow(QWidget):
         dst[y0:y1, x0:x1] = src[sy0:sy1, sx0:sx1]
 
     def _builtin_vcam_bg(self, width, height):
+        key = (width, height, self.state.vcam_builtin_bg)
+        if getattr(self, "_builtin_key", None) != key:
+            self._builtin_image = self._make_builtin_bg(width, height)
+            self._builtin_key = key
+        return self._builtin_image
+
+    def _make_builtin_bg(self, width, height):
         if self.state.vcam_builtin_bg == "white":
             return np.full((height, width, 3), 255, dtype=np.uint8)
         x = np.linspace(-1, 1, width, dtype=np.float32)
@@ -8239,6 +7288,8 @@ class RoundCamWindow(QWidget):
         if cr > min(W, H) or cr < 4:
             cx, cy = W // 2, H // 2
             cr = max(4, min(W, H) // 4)
+        if not (0 <= cx < W and 0 <= cy < H):
+            cx, cy = W//2, H//2
 
         d = max(8, cr * 2)
         tile_color = self._hex_to_bgr(self.state.vcam_avatar_bg_color)
@@ -8288,8 +7339,7 @@ class RoundCamWindow(QWidget):
         """Собирает кадр для отправки в виртуальную камеру.
 
         Входной src_bgr должен быть полным кадром физической камеры.
-        Пользовательский кроп сюда не передаётся: он применяется только
-        к плавающему окну и превью виньетки.
+        Режим Телемоста использует кадрирование плавающего окна.
 
         Этапы:
           1. Зеркало (если включено).
@@ -8370,6 +7420,11 @@ class RoundCamWindow(QWidget):
             alpha = self._build_alpha(canvas)
         else:
             alpha = np.full((self.vcam_h, self.vcam_w), 255, dtype=np.uint8)
+        if scale_pct < 100 and mode == "background" and nw and nh:
+            alpha[:py] = 0
+            alpha[py+nh:] = 0
+            alpha[:, :px] = 0
+            alpha[:, px+nw:] = 0
 
         # 3.5. Круглая виньетка поверх кеинга (опционально).
         # Применяется только в режимах passthrough/background — в режиме
@@ -8385,30 +7440,6 @@ class RoundCamWindow(QWidget):
 
         bg = self._load_vcam_bg() if mode in ("background", "circle") else None
 
-        if mode == "circle" and bg is not None and self.state.vcam_circle_r > 0:
-            # === Режим «лицо в круг» ===
-            # 1) подгоняем фон под размер vcam (letterbox-копия)
-            bg_fitted, off_x, off_y, sx, sy = self._fit_bg_to_vcam(bg)
-            # 2) пересчитываем координаты круга из координат фона
-            cx = int(self.state.vcam_circle_x * sx) + off_x
-            cy = int(self.state.vcam_circle_y * sy) + off_y
-            cr = int(self.state.vcam_circle_r * min(sx, sy))
-            if cr < 4:
-                # фон слишком мелкий относительно vcam — fallback на bg-режим
-                return self._compose_with_background(canvas, alpha, bg_fitted)
-            # 3) вырезаем «лицо» — берём центральный квадрат canvas размером 2r
-            d = cr * 2
-            face = self._center_square_crop(canvas, d)
-            face_a = self._center_square_crop(alpha, d)
-            # 4) маскируем face круглой маской
-            cm = self._smoothstep_circle(d, max(2, d // 30))
-            face_a = (face_a.astype(np.uint16) * cm // 255).astype(np.uint8)
-            # 5) накладываем face на bg_fitted в позиции (cx, cy)
-            out = bg_fitted.copy()
-            self._paste_with_alpha(out, face, face_a,
-                                    cx - cr, cy - cr)
-            rgb = cv2.cvtColor(out, cv2.COLOR_BGR2RGB)
-            return rgb
 
         if mode == "background":
             if bg is None:
@@ -8427,10 +7458,8 @@ class RoundCamWindow(QWidget):
 
     def _compose_with_background(self, fg_bgr, alpha, bg_bgr) -> np.ndarray:
         """Стандартное альфа-смешивание fg на bg. Возвращает RGB."""
-        a = alpha.astype(np.float32) / 255.0
-        a3 = a[..., None]
-        out = (fg_bgr.astype(np.float32) * a3
-               + bg_bgr.astype(np.float32) * (1 - a3)).astype(np.uint8)
+        a = alpha.astype(np.float32) * (1.0/255.0)
+        out = cv2.blendLinear(fg_bgr, bg_bgr, a, 1.0-a)
         return cv2.cvtColor(out, cv2.COLOR_BGR2RGB)
 
     def _fit_bg_to_vcam(self, bg_bgr: np.ndarray):
@@ -8455,31 +7484,6 @@ class RoundCamWindow(QWidget):
         out[oy:oy + nh, ox:ox + nw] = rs
         return out, ox, oy, scale, scale
 
-    @staticmethod
-    def _center_square_crop(img: np.ndarray, size: int) -> np.ndarray:
-        """Берёт центральный квадрат size×size из img. Если img меньше —
-        паддит чёрным."""
-        h, w = img.shape[:2]
-        out_shape = (size, size, 3) if img.ndim == 3 else (size, size)
-        out = np.zeros(out_shape, dtype=img.dtype)
-        sx = max(0, (w - size) // 2); sy = max(0, (h - size) // 2)
-        cw = min(size, w - sx); ch = min(size, h - sy)
-        ox = max(0, (size - w) // 2); oy = max(0, (size - h) // 2)
-        out[oy:oy + ch, ox:ox + cw] = img[sy:sy + ch, sx:sx + cw]
-        return out
-
-    @staticmethod
-    def _smoothstep_circle(size: int, feather_px: int) -> np.ndarray:
-        """Аналитическая круглая маска с мягким краем (smoothstep).
-        Используется для маскирования «лица в круг» — независимая от
-        виньетки окна (та работает в координатах окна, эта — vcam)."""
-        c = (size - 1) / 2.0
-        radius = size / 2.0
-        y, x = np.ogrid[:size, :size]
-        dist = np.sqrt((x - c) ** 2 + (y - c) ** 2)
-        fw = max(2.0, float(feather_px))
-        t = np.clip((radius + fw / 2.0 - dist) / fw, 0.0, 1.0)
-        return (t * t * (3.0 - 2.0 * t) * 255.0).astype(np.uint8)
 
     def _vcam_vignette_alpha(self, w: int, h: int, scale: float = 1.0) -> np.ndarray:
         """КРУГЛАЯ, а не овальная виньетка для виртуальной камеры.
@@ -8570,6 +7574,7 @@ class RoundCamWindow(QWidget):
             self._dragging = False
             g = self.geometry()
             self.state.pos_x, self.state.pos_y = g.left(), g.top()
+            self.save_config()
 
     def contextMenuEvent(self, ev):
         if self.state.click_through:
@@ -8666,6 +7671,7 @@ class RoundCamWindow(QWidget):
         """Возвращает callable для действия hid. Используется внутри
         _apply_hotkeys, когда тип привязки 'shortcut' (без QAction)."""
         callbacks = {
+            "dynamic_crop_toggle": lambda: self.set_crop_mode("off" if self.dynamic_crop.enabled else "dynamic"),
             "vcam_toggle":   lambda: self.set_vcam_enabled(not self.state.vcam_enabled),
             "vcam_mirror":   lambda: self.set_vcam_mirror(not self.state.vcam_mirror),
             "window_mirror": lambda: self.set_window_mirror(not self.state.window_mirror),
@@ -8702,6 +7708,8 @@ class RoundCamWindow(QWidget):
                 act = getattr(self, action_attr, None)
                 if act is None:
                     continue
+                if act not in self.actions():
+                    self.addAction(act)
                 if seq_str:
                     act.setShortcut(QtGui.QKeySequence(seq_str))
                     act.setShortcutContext(Qt.ApplicationShortcut)
@@ -8761,6 +7769,8 @@ class RoundCamWindow(QWidget):
         self.move(x, y)
         if not self.isVisible():
             self.show(); self.raise_(); self.activateWindow()
+            self._sync_tray_show_action()
+            self._ensure_frame_source()
         _logger.info("Сброс позиции окна: %d,%d size=%d", x, y, size)
         if self.chroma.persist:
             self.save_config()
@@ -8774,20 +7784,14 @@ class RoundCamWindow(QWidget):
         # дефолтные слоты PickSlot. Копируем поля по одному, чтобы
         # сохранить ИМЕННО тот же экземпляр self.chroma (на него
         # завязаны диалоги).
-        defaults = ChromaConfig()
-        for fname in ("enabled", "use_hsv", "h_min", "h_max", "s_min",
-                      "s_max", "v_min", "v_max", "h_wrap", "feather",
-                      "ui_opacity", "persist"):
-            setattr(self.chroma, fname, getattr(defaults, fname))
-        # picks — список PickSlot, копируем как новые объекты, чтобы
-        # не делиться ссылками с defaults.
-        self.chroma.picks = [
-            PickSlot(enabled=s.enabled, color=s.color, tol=s.tol, pos=s.pos)
-            for s in defaults.picks
-        ]
+        self.chroma.__dict__.update(ChromaConfig().__dict__)
+        for key, value in FACTORY["chroma"].items():
+            setattr(self.chroma, key, value)
+        self._live_pick_colors.clear()
+        self._live_pick_refs.clear()
         self.chroma.persist    = keep_persist
         self.chroma.ui_opacity = keep_ui_op
-        self.set_chroma_enabled(False)
+        self.set_chroma_enabled(self.chroma.enabled)
         # Если открыт диалог хромакея — обновим его поля
         dlg = getattr(self, "_chroma_dlg", None)
         if dlg is not None:
@@ -8807,42 +7811,34 @@ class RoundCamWindow(QWidget):
             self, "Сбросить всё?",
             "Сбросить все настройки к значениям по умолчанию?\n\n"
             "Будут восстановлены: позиция и размер окна, форма, прозрачность, "
-            "хромакей, кроп, динамический кроп. Файл config.json будет удалён.",
+            "хромакей, кроп, пресеты, PTZ и горячие клавиши. Виртуальная камера остановится.",
             QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
         if ans != QMessageBox.Yes:
             return
-        # Удаляем файл конфига (на случай, если persist выключен —
-        # чтобы при следующем запуске точно были дефолты)
-        try:
-            if os.path.exists(CONFIG_FILE):
-                os.remove(CONFIG_FILE)
-        except Exception as e:
-            _log_exc("Ошибка удаления config.json", e)
-
-        # Применяем дефолты ко всем dataclass'ам — поля, не объекты.
-        # Для ChromaConfig нужен особый случай: его picks — список
-        # PickSlot, и asdict() ломает их в словари. Используем явный путь.
-        for k, v in asdict(AppState()).items():
-            setattr(self.state, k, v)
-        for k, v in asdict(CropConfig()).items():
-            setattr(self.crop, k, v)
-        for k, v in asdict(DynamicCropConfig()).items():
-            setattr(self.dynamic_crop, k, v)
-        self._dynamic_crop_runtime = DynamicCropRuntimeState()
-        self._reset_face_director()
-        for k, v in asdict(PTZConfig()).items():
-            setattr(self.ptz, k, v)
-        self._ptz_runtime = PTZRuntimeState()
-        # Хромакей — через тот же путь, что и reset_chroma
-        defaults = ChromaConfig()
-        for fname in ("enabled", "use_hsv", "h_min", "h_max", "s_min",
-                      "s_max", "v_min", "v_max", "h_wrap", "feather",
-                      "ui_opacity", "persist"):
-            setattr(self.chroma, fname, getattr(defaults, fname))
-        self.chroma.picks = [
-            PickSlot(enabled=s.enabled, color=s.color, tol=s.tol, pos=s.pos)
-            for s in defaults.picks
-        ]
+        if getattr(self, "_config_invalid", False):
+            try:
+                from shutil import copyfile
+                copyfile(CONFIG_FILE, CONFIG_FILE + f".{time.time_ns()}.bak")
+            except OSError as exc:
+                QMessageBox.warning(self, APP_NAME, str(exc))
+                return
+            self._config_invalid = False
+        self.set_vcam_enabled(False)
+        self.state = AppState(camera_index=self.camera_index)
+        self.crop = CropConfig()
+        self.dynamic_crop = DynamicCropConfig()
+        self.ptz = PTZConfig()
+        self.chroma.__dict__.update(ChromaConfig().__dict__)
+        for section, values in FACTORY.items():
+            for name, value in values.items():
+                setattr(getattr(self, section), name, value)
+        self.hotkeys = dict(DEFAULT_HOTKEYS)
+        self._apply_hotkeys()
+        if self._hotkeys_dlg is not None:
+            self._hotkeys_dlg.close()
+        self._reset_source_tracking()
+        self.refresh_camera_labels()
+        self._sync_ptz_menu_actions()
 
         # Применяем визуальные изменения
         self.setWindowOpacity(self.state.window_opacity)
@@ -8854,7 +7850,10 @@ class RoundCamWindow(QWidget):
         self.set_crop_mode(self._current_crop_mode(), save=False)
         self._set_window_shape(self.state.window_shape)
         # Геометрия — на безопасное место
-        self.reset_window_geometry()
+        x, y, size = self._safe_window_geometry()
+        self.state.pos_x, self.state.pos_y, self.state.circle_diameter = x, y, size
+        self.resize(size, size)
+        self.move(x, y)
         # Виртуальная камера возвращается к базовому профилю,
         # а не принудительно выключается.
         self.set_vcam_mirror(self.state.vcam_mirror)
@@ -8865,23 +7864,18 @@ class RoundCamWindow(QWidget):
         if dlg is not None:
             try:
                 dlg._load_from_model()
+                dlg._load_vcam_from_owner()
+                dlg._reload_camera_combo()
                 dlg.vignette_sld.blockSignals(True)
                 dlg.vignette_sld.setValue(self.state.edge_feather)
                 dlg.vignette_sld.blockSignals(False)
             except (RuntimeError, AttributeError):
                 self._chroma_dlg = None
-        # Если открыт диалог виртуальной камеры — обновим его тоже
-        vdlg = getattr(self, "_vcam_dlg", None)
-        if vdlg is not None:
-            try:
-                vdlg._load_from_owner()
-            except (RuntimeError, AttributeError):
-                self._vcam_dlg = None
+
         _logger.info("Полный сброс настроек")
         if self.chroma.persist:
             self.save_config()
-        QMessageBox.information(self, "Готово",
-                                "Все настройки сброшены к значениям по умолчанию.")
+        QMessageBox.information(self, "Готово", "Настройки сброшены. Выбранная камера сохранена.")
 
     def _show_about(self):
         """Диалог «О программе» в стиле NumLockCalc:
@@ -8927,8 +7921,8 @@ class RoundCamWindow(QWidget):
         для трансляций.<br><br>
 
         <b>Окно</b><br>
-        Перетаскивается мышью; колёсиком или клавишами +/− меняется
-        размер. Можно сделать прозрачным до невидимости и игнорирующим
+        Перетаскивается мышью; клавишами +/− меняется
+        размер. Можно сделать прозрачным до 20% и игнорирующим
         мышь — будет жить как индикатор поверх остальных окон.<br><br>
 
         <b>Кроп</b><br>
@@ -8943,10 +7937,7 @@ class RoundCamWindow(QWidget):
         кручения ползунков.<br><br>
 
         <b>Виртуальная камера</b><br>
-        Полностью обработанный поток (с кропом и зеркалом) отдаётся
-        в систему как отдельная камера и доступен любым видеосвязям —
-        Zoom, OBS, Discord. В отличие от окна, кадр виртуальной камеры
-        не обрезается под форму окна и идёт в полном размере.<br><br>
+        Исходное видео передаёт полный кадр. Режим Телемоста использует кадрирование окна.<br><br>
 
         <b>Hotkeys</b><br>
         Все горячие клавиши настраиваются в отдельном окне «Hotkeys…».
@@ -9005,7 +7996,7 @@ class RoundCamWindow(QWidget):
         s = self.state
         defaults = AppState()
 
-        s.camera_index = _clamp_int(s.camera_index, defaults.camera_index, 0, 32)
+        s.camera_index = _clamp_int(s.camera_index, defaults.camera_index, BROWSER_CAMERA, 32)
         if not isinstance(s.camera_aliases, dict):
             s.camera_aliases = {}
         else:
@@ -9026,9 +8017,9 @@ class RoundCamWindow(QWidget):
         if s.window_shape not in ("circle", "square"):
             s.window_shape = defaults.window_shape
         s.window_opacity = _clamp_float(s.window_opacity, defaults.window_opacity, 0.05, 1.0)
-        s.edge_feather = _clamp_int(s.edge_feather, defaults.edge_feather, 0, 200)
-        s.window_content_scale = _clamp_int(s.window_content_scale, defaults.window_content_scale, 50, 150)
-        s.vcam_vignette_scale = _clamp_int(s.vcam_vignette_scale, defaults.vcam_vignette_scale, 10, 120)
+        s.edge_feather = _clamp_int(s.edge_feather, defaults.edge_feather, 0, 100)
+        s.window_content_scale = _clamp_int(s.window_content_scale, 100, 70, 100)
+        s.vcam_vignette_scale = _clamp_int(s.vcam_vignette_scale, defaults.vcam_vignette_scale, 50, 100)
         s.vcam_scale = _clamp_int(s.vcam_scale, defaults.vcam_scale, 50, 200)
         if s.vcam_mode not in ("passthrough", "background", "circle"):
             s.vcam_mode = defaults.vcam_mode
@@ -9046,7 +8037,7 @@ class RoundCamWindow(QWidget):
         s.vcam_circle_x = _clamp_int(s.vcam_circle_x, defaults.vcam_circle_x, -10000, 10000)
         s.vcam_circle_y = _clamp_int(s.vcam_circle_y, defaults.vcam_circle_y, -10000, 10000)
         s.vcam_circle_r = _clamp_int(s.vcam_circle_r, defaults.vcam_circle_r, 1, 10000)
-        s.vcam_circle_auto = _as_bool(s.vcam_circle_auto, defaults.vcam_circle_auto)
+
 
         c = self.chroma
         c.enabled = _as_bool(c.enabled, True)
@@ -9058,7 +8049,11 @@ class RoundCamWindow(QWidget):
         c.v_min = _clamp_int(c.v_min, 135, 0, 255)
         c.v_max = _clamp_int(c.v_max, 235, 0, 255)
         c.h_wrap = _as_bool(c.h_wrap, False)
-        c.feather = _clamp_int(c.feather, 15, 0, 200)
+        if not c.h_wrap and c.h_min > c.h_max:
+            c.h_min, c.h_max = c.h_max, c.h_min
+        c.s_min, c.s_max = sorted((c.s_min,c.s_max))
+        c.v_min, c.v_max = sorted((c.v_min,c.v_max))
+        c.feather = _clamp_int(c.feather, 15, 0, 101)
         c.ui_opacity = _clamp_float(c.ui_opacity, 1.0, 0.25, 1.0)
         c.persist = _as_bool(c.persist, True)
         c.hybrid_enabled = _as_bool(getattr(c, "hybrid_enabled", False), False)
@@ -9079,7 +8074,8 @@ class RoundCamWindow(QWidget):
         c.picks = normalized_picks
 
         self.crop.enabled = _as_bool(self.crop.enabled, True)
-        self.crop.rect = _safe_rect(self.crop.rect, CropConfig().rect)
+        if self.crop.rect is not None:
+            self.crop.rect = _safe_rect(self.crop.rect)
 
         d = self.dynamic_crop
         d.enabled = _as_bool(d.enabled, False)
@@ -9140,13 +8136,15 @@ class RoundCamWindow(QWidget):
         d.detector = str(getattr(d, "detector", "mediapipe") or "mediapipe").lower()
         if d.detector not in ("mediapipe", "haar", "opencv", "cv2"):
             d.detector = "mediapipe"
+        if not HAAR_OK:
+            d.detector = "mediapipe"
 
         p = self.ptz
         p.enabled = _as_bool(p.enabled, False)
         p.trigger_edge_guard = _as_bool(p.trigger_edge_guard, True)
         p.trigger_focus_vertical_thirds = _as_bool(p.trigger_focus_vertical_thirds, True)
-        p.edge_guard_percent = _clamp_int(p.edge_guard_percent, 10, 1, 40)
-        p.focus_third_percent = _clamp_int(p.focus_third_percent, 33, 5, 49)
+        p.edge_guard_percent = _clamp_int(p.edge_guard_percent, 10, 0, 30)
+        p.focus_third_percent = _clamp_int(p.focus_third_percent, 33, 20, 38)
         p.cooldown_frames = _clamp_int(p.cooldown_frames, 8, 1, 120)
         p.pan_step = _clamp_float(p.pan_step, 8.0, 0.1, 1000.0)
         p.tilt_step = _clamp_float(p.tilt_step, 8.0, 0.1, 1000.0)
@@ -9251,31 +8249,6 @@ class RoundCamWindow(QWidget):
                     for k, v in sect.items():
                         if hasattr(obj, k):
                             setattr(obj, k, v)
-            # v9: старый дефолт smoothing=0.20 давал заметное отставание.
-            # Если в config приехало именно старое дефолтное значение, поднимаем
-            # его до живого режима. Пользовательские экстремальные значения не трогаем.
-            try:
-                if 0.18 <= float(getattr(self.dynamic_crop, "smoothing", DEFAULT_SMOOTHING)) <= 0.22:
-                    self.dynamic_crop.smoothing = DEFAULT_SMOOTHING
-            except Exception:
-                pass
-
-            # v_face_director_2: старые дефолты автокомпозиции давали почти
-            # тот же визуальный результат, что прежний динамический кроп.
-            # Мигрируем только типовые старые значения, пользовательские настройки не трогаем.
-            try:
-                dc = self.dynamic_crop
-                legacy_composition = "composition_presets" not in data.get("dynamic_crop", {})
-                if legacy_composition and 1.95 <= float(getattr(dc, "circle_to_head", 2.0)) <= 2.05:
-                    dc.circle_to_head = 1.55
-                if legacy_composition and 1.06 <= float(getattr(dc, "crop_padding", 1.08)) <= 1.10:
-                    dc.crop_padding = 1.02
-                if 0.10 <= float(getattr(dc, "center_dead_zone", 0.12)) <= 0.14:
-                    dc.center_dead_zone = 0.06
-                if legacy_composition and -0.07 <= float(getattr(dc, "offset_y", -0.05)) <= -0.03:
-                    dc.offset_y = -0.14
-            except Exception:
-                pass
 
             # v4 face-director: разделяем позицию и масштаб. Если config.json
             # приехал из старой схемы, позицию берём из smoothing/center_dead_zone,
@@ -9308,18 +8281,7 @@ class RoundCamWindow(QWidget):
             except Exception:
                 pass
 
-            # v10: старые шаги PTZ=1.0 почти незаметны на части камер.
-            # Если в config приехали именно прежние дефолты, поднимаем до
-            # рабочих значений. Пользовательские настройки выше 1.0 не трогаем.
-            try:
-                if 0.9 <= float(getattr(self.ptz, "pan_step", 8.0)) <= 1.1:
-                    self.ptz.pan_step = 8.0
-                if 0.9 <= float(getattr(self.ptz, "tilt_step", 8.0)) <= 1.1:
-                    self.ptz.tilt_step = 8.0
-                if 0.9 <= float(getattr(self.ptz, "zoom_step", 4.0)) <= 1.1:
-                    self.ptz.zoom_step = 4.0
-            except Exception:
-                pass
+
 
             self._normalize_loaded_config()
 
@@ -9335,10 +8297,15 @@ class RoundCamWindow(QWidget):
             _logger.info("Конфиг загружен")
         except Exception as e:
             _log_exc("Ошибка загрузки конфига", e)
+            self.state.vcam_enabled = False
+            self.ptz.enabled = False
+            self._config_invalid = True
+            QMessageBox.warning(self, APP_NAME, "Ошибка чтения config.json. Автосохранение отключено до полного сброса. Исходный файл сохранён.")
 
     def _config_payload(self) -> dict:
-        self._normalize_loaded_config()
+
         return {
+            "schema_version": 2,
             "state": asdict(self.state),
             "chroma": asdict(self.chroma),
             "crop": asdict(self.crop),
@@ -9353,6 +8320,10 @@ class RoundCamWindow(QWidget):
         По умолчанию сохранение отложено на 250 мс: это гасит лавину записей
         при перетаскивании ползунков. При выходе вызывается immediate=True.
         """
+        if getattr(self, "_building", False):
+            return
+        if not self.chroma.persist:
+            return
         if immediate or not hasattr(self, "_save_timer"):
             self._save_config_now()
             return
@@ -9362,6 +8333,10 @@ class RoundCamWindow(QWidget):
             self._save_config_now()
 
     def _save_config_now(self):
+        if getattr(self, "_config_invalid", False):
+            return
+        if not self.chroma.persist:
+            return
         try:
             payload = self._config_payload()
             os.makedirs(os.path.dirname(CONFIG_FILE), exist_ok=True)
@@ -9399,6 +8374,8 @@ class RoundCamWindow(QWidget):
             return
         self._shutdown_started = True
         self._shutdown_done = True
+        if self._broadcast_window is not None:
+            self._broadcast_window.close()
 
         try:
             if self.chroma.persist:
@@ -9406,7 +8383,7 @@ class RoundCamWindow(QWidget):
         except Exception as e:
             _log_exc("Ошибка сохранения конфига при выходе", e)
 
-        for attr in ("_chroma_dlg", "_hotkeys_dlg", "_vcam_dlg"):
+        for attr in ("_chroma_dlg", "_hotkeys_dlg"):
             try:
                 dlg = getattr(self, attr, None)
                 if dlg is not None:
@@ -9598,6 +8575,8 @@ def _check_live_camera(window):
 def main():
     parser = argparse.ArgumentParser(description=f"{APP_NAME} – камера в круге/квадрате")
     parser.add_argument("--camera",      type=_cli_int_range("camera", 0, 32), default=None)
+    parser.add_argument("--browser-camera", dest="camera", action="store_const", const=BROWSER_CAMERA,
+                        help="Выбрать камеру на локальной странице браузера")
     parser.add_argument("--fps",         type=_cli_int_range("fps", 1, 120), default=30)
     parser.add_argument("--width",       type=_cli_int_range("width", 0, 7680), default=0)
     parser.add_argument("--height",      type=_cli_int_range("height", 0, 4320), default=0)

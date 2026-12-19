@@ -7,7 +7,7 @@ analysis = Analysis(
     pathex=[str(root)],
     binaries=collect_dynamic_libs("mediapipe"),
     datas=[(str(root / name), ".") for name in (
-        "style.qss", "face_landmarker.task", "selfie_segmenter.tflite",
+        "kgz_camera.html", "style.qss", "face_landmarker.task", "selfie_segmenter.tflite",
     )],
     hiddenimports=["PyQt5.sip", "mediapipe.tasks.c"],
     excludes=["pandas", "openpyxl", "lxml", "sounddevice", "tkinter", "PIL._avif"],
